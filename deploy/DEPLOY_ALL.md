@@ -1,5 +1,7 @@
 # 全量发布
 
+2026-11-22 已发布 `cf7f72b0b` / v0.2.24：镜像 `sub2api:subapi-cf7f72b0b-all-20261122213727`，三套后端按 a1 → 3dbooks → main 完成；Pages 为 `3c9f9692`、`5da489ca`、`d7169f10`。原脚本在主站 Pages 公开配置 fetch 临时失败后停止；确认恢复后仅补发主站 Pages 和消费者，没有重复切换后端或覆盖备份。三容器 healthy，实际镜像/二进制匹配，六个 health 正常，三库各 315 条迁移 checksum 匹配。备份 `/opt/sub2api-release-backups/20261122213727/{a1,3dbooks,main}/`；消费者 `/opt/a1-sync-release/20261122215548/a1-user-sync` active/running，两套目标各 27 条回执匹配。状态恢复后复验通过，test 保持退役；完整测试、两轮复核与失败边界详见 NF-20261122-02。全部本地构建，未 push。
+
 2026-11-19 已发布 `a577c0906` / v0.2.23：镜像 `sub2api:subapi-a577c0906-all-20261119225350`，按 a1 → 3dbooks → main 完成；Pages 分别 `66b35163`、`2c90de81`、`76a36a8b`。三容器 healthy、实际二进制和镜像 ID 匹配；状态恢复后六个 health 正常，三库各 315 条迁移 checksum 全匹配。备份 `/opt/sub2api-release-backups/20261119225350/{a1,3dbooks,main}/`；消费者 `/opt/a1-sync-release/20261119230927/a1-user-sync` active/running，两套目标各 27 条同步回执匹配。旧验收脚本的永久取消假设改为比较当前请求/回执，不改用户数据。全部本地构建，未 push，test 保持退役；完整验证及失败复验边界见 NF-20261119-02。
 
 2026-11-13 已发布 `991f6dd61`（独立到期用卡开关）：镜像 `sub2api:subapi-991f6dd61-all-20261113123728`，三容器实际二进制版本一致且 healthy，六个公网 health 正常。Pages a1 `70d1d718`、3dbooks `dbccbb8c`、main `f7638a20`；备份 `/opt/sub2api-release-backups/20261113123728/`，消费者 `/opt/a1-sync-release/20261113125218/a1-user-sync` active，主环境/3dbooks 各 27 条回执匹配。未修改账号用卡设置、未 push、未恢复 test，详见 NF-20261113-02。

@@ -71,19 +71,36 @@ func runOpenAIWSPassthroughTTFTModeCase(t *testing.T, mode string) {
 
 	const reasoningDelay = 600 * time.Millisecond
 	const tolerance = 250 * time.Millisecond
-	// The second turn's events wait so its response.create is accepted first.
 	turns := [][]openAIWSTTFTModeTestEvent{
 		openAIWSTTFTModeTestTurn("resp_ttft_1", 0, reasoningDelay),
 		openAIWSTTFTModeTestTurn("resp_ttft_2", 200*time.Millisecond, reasoningDelay),
 	}
 
-	upstreamConn := &openAIWSCaptureConn{}
-	for _, turn := range turns {
-		for _, event := range turn {
-			upstreamConn.events = append(upstreamConn.events, []byte(event.payload))
-			upstreamConn.readDelays = append(upstreamConn.readDelays, event.delay)
+	upstreamConn := newStagedPassthroughConn()
+	go func() {
+		for _, turn := range turns {
+			// Start each replay only after its request reaches the fake upstream.
+			select {
+			case <-upstreamConn.writes:
+			case <-upstreamConn.closed:
+				return
+			}
+			for _, event := range turn {
+				if event.delay > 0 {
+					select {
+					case <-time.After(event.delay):
+					case <-upstreamConn.closed:
+						return
+					}
+				}
+				select {
+				case upstreamConn.frames <- stagedPassthroughFrame{messageType: coderws.MessageText, payload: []byte(event.payload)}:
+				case <-upstreamConn.closed:
+					return
+				}
+			}
 		}
-	}
+	}()
 
 	cfg := &config.Config{}
 	cfg.Security.URLAllowlist.Enabled = false
@@ -102,7 +119,7 @@ func runOpenAIWSPassthroughTTFTModeCase(t *testing.T, mode string) {
 		cache:                     &stubGatewayCache{},
 		openaiWSResolver:          NewOpenAIWSProtocolResolver(cfg),
 		toolCorrector:             NewCodexToolCorrector(),
-		openaiWSPassthroughDialer: &openAIWSCaptureDialer{conn: upstreamConn},
+		openaiWSPassthroughDialer: &stagedPassthroughDialer{conn: upstreamConn},
 	}
 	account := &Account{
 		ID: 454, Name: "openai-ws-ttft-mode", Platform: PlatformOpenAI, Type: AccountTypeAPIKey,
