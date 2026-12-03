@@ -13,6 +13,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
+	"github.com/tidwall/gjson"
 )
 
 type alphaSearchUpstream struct {
@@ -92,7 +93,13 @@ func TestAlphaSearchBadRequestFailover(t *testing.T) {
 
 			require.Equal(t, tc.wantCalls, upstream.calls)
 			require.Equal(t, tc.wantStatus, rec.Code)
-			require.Equal(t, tc.wantBody, rec.Body.String())
+			if tc.wantStatus == http.StatusBadRequest && tc.firstType == service.AccountTypeAPIKey {
+				require.Equal(t, "invalid_request_error", gjson.Get(rec.Body.String(), "error.type").String())
+				require.NotContains(t, rec.Body.String(), "rejected by")
+				require.NotEmpty(t, gjson.Get(rec.Body.String(), "error.message").String())
+			} else {
+				require.Equal(t, tc.wantBody, rec.Body.String())
+			}
 			require.Empty(t, repo.rateLimitedIDs)
 			if tc.wantStatus == http.StatusOK {
 				require.Len(t, usage.created, 1)
@@ -100,7 +107,11 @@ func TestAlphaSearchBadRequestFailover(t *testing.T) {
 				require.Equal(t, "application/json", rec.Header().Get("Content-Type"))
 			} else {
 				require.Empty(t, usage.created)
-				require.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))
+				if tc.firstType == service.AccountTypeAPIKey {
+					require.Contains(t, rec.Header().Get("Content-Type"), "application/json")
+				} else {
+					require.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))
+				}
 			}
 		})
 	}

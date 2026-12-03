@@ -94,6 +94,13 @@ const EditAccountModalStub = defineComponent({
   template: '<div data-test="edit-account">{{ show ? account?.name : "" }}</div>'
 })
 
+const CreateAccountModalStub = defineComponent({
+  name: 'CreateAccountModal',
+  props: { show: Boolean, proxies: Array, groups: Array },
+  emits: ['close', 'created'],
+  template: '<div data-test="create-account" />'
+})
+
 const AccountTestModalStub = defineComponent({
   props: { show: Boolean, account: { type: Object, default: null } },
   template: '<div data-test="test-account">{{ show ? account?.name : "" }}</div>'
@@ -127,7 +134,7 @@ function mountView(stubActionMenu = true, realUsageCell = false) {
         TempUnschedStatusModal: true,
         ErrorPassthroughRulesModal: true,
         TLSFingerprintProfilesModal: true,
-        CreateAccountModal: true,
+        CreateAccountModal: CreateAccountModalStub,
         EditAccountModal: EditAccountModalStub,
         BulkEditAccountModal: true,
         PlatformTypeBadge: true,

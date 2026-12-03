@@ -3794,7 +3794,8 @@ func (h *OpenAIGatewayHandler) handleFailoverExhausted(c *gin.Context, failoverE
 		return
 	}
 	if failoverErr.Reason == service.OpenAIAlphaSearchRejectedReason && !streamStarted {
-		h.gatewayService.WriteAlphaSearchResponse(c, failoverErr.StatusCode, failoverErr.ResponseHeaders, failoverErr.ResponseBody)
+		service.SetOpsUpstreamError(c, failoverErr.StatusCode, service.ExtractUpstreamErrorMessage(failoverErr.ResponseBody), "")
+		h.handleStreamingAwareError(c, failoverErr.StatusCode, "invalid_request_error", service.UpstreamFailureClientMessage(failoverErr.StatusCode, failoverErr.ResponseBody, "Upstream request failed"), false)
 		return
 	}
 	if failoverErr.Reason == service.OpenAIResponsesToolsUnsupportedReason {

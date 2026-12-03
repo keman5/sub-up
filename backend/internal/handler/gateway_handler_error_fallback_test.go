@@ -119,6 +119,24 @@ func TestAnthropicFailoverExhaustedWithoutUpstreamErrorWritesFallback(t *testing
 	require.Contains(t, recorder.Body.String(), "Upstream request failed")
 }
 
+func TestAlphaSearchFailoverExhaustedKeepsStatusWithoutLeakingUpstreamBody(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, EndpointResponses, nil)
+	c.Request.Header.Set("Accept-Language", "en")
+	(&OpenAIGatewayHandler{}).handleFailoverExhausted(c, &service.UpstreamFailoverError{
+		StatusCode:   http.StatusBadRequest,
+		Reason:       service.OpenAIAlphaSearchRejectedReason,
+		ResponseBody: []byte(`{"error":{"message":"search failed https://private.example token=do-not-expose","access_token":"do-not-expose"}}`),
+	}, false)
+	require.Equal(t, http.StatusBadRequest, recorder.Code)
+	require.NotContains(t, recorder.Body.String(), "private.example")
+	require.NotContains(t, recorder.Body.String(), "do-not-expose")
+	require.NotContains(t, recorder.Body.String(), "access_token")
+	require.Contains(t, recorder.Body.String(), "invalid_request_error")
+}
+
 // Writer 已写后 ensureForwardErrorResponse 必须把错误以 SSE 形式追加，
 // 而不是 silent EOF。非 /responses 路径走 legacy data:{"type":"error"} 分支。
 func TestGatewayEnsureForwardErrorResponse_AppendsSSEAfterWritten(t *testing.T) {
