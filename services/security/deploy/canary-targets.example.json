@@ -1,0 +1,24 @@
+{
+  "targets": [
+    {
+      "name": "pool-a-responses",
+      "protocol": "responses",
+      "base_url": "https://provider-a.example",
+      "model": "gpt-5.4",
+      "api_key_env": "CANARY_POOL_A_KEY",
+      "user_agent": "codex-cli/0.114.0 (darwin; arm64)",
+      "stream": true,
+      "isolate_file": "/var/lib/responseguard/pool-a.isolated"
+    },
+    {
+      "name": "pool-b-claude",
+      "protocol": "messages",
+      "base_url": "https://provider-b.example",
+      "model": "claude-sonnet-4-6",
+      "api_key_env": "CANARY_POOL_B_KEY",
+      "user_agent": "claude-code/1.0.0 (darwin; arm64)",
+      "stream": true,
+      "isolate_file": "/var/lib/responseguard/pool-b.isolated"
+    }
+  ]
+}

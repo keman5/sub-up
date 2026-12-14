@@ -1,0 +1,11 @@
+[Unit]
+Description=Run Upstream LLM Poisoning Canary Probe every 30 minutes
+
+[Timer]
+OnBootSec=5min
+OnUnitActiveSec=30min
+RandomizedDelaySec=120s
+Persistent=true
+
+[Install]
+WantedBy=timers.target

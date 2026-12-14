@@ -1,0 +1,84 @@
+# Custom Falco rules for Sub2API hosts (independent of Sub2API).
+# Place at /etc/falco/rules.d/sub2api-security.yaml and configure Falco JSON output
+# to journald (json_output: true) so hostwatch -falco can ingest rule alerts safely.
+
+- list: sub2api_app_containers
+  items: [sub2api, sub2api-ap1, sub2api-test, sub2api-standby, responseguard]
+
+- list: volatile_exec_dirs
+  items: [/tmp, /var/tmp, /dev/shm, /run/shm]
+
+- macro: is_sub2api_container
+  condition: >
+    container.id != host and
+    (container.name in (sub2api_app_containers) or
+     container.image.repository contains "sub2api")
+
+- macro: is_sub2api_legit_healthcheck
+  condition: >
+    proc.name = wget and
+    proc.cmdline contains "http://localhost:" and
+    proc.cmdline contains "/health"
+
+- macro: is_sub2api_legit_entrypoint
+  condition: >
+    proc.name = sh and
+    (proc.pid = 1 or proc.cmdline contains "docker-entrypoint.sh")
+
+- rule: Process Masquerading As System Init Or Kernel Thread
+  desc: >
+    Detect non-PID-1 userspace processes spoofing /sbin/init or kernel thread brackets
+    (matches the macOS/Linux Go QUIC RAT masquerade technique).
+  condition: >
+    evt.type in (execve, execveat) and
+    (
+      (proc.pid != 1 and (proc.cmdline startswith "/sbin/init" or proc.name = "init") and not proc.exepath in (/sbin/init, /usr/sbin/init, /lib/systemd/systemd, /usr/lib/systemd/systemd))
+      or
+      (proc.name startswith "[" and proc.name endswith "]" and proc.exepath != "")
+    )
+  output: "Process masquerade detected (pid=%proc.pid name=%proc.name exe=%proc.exepath user=%user.name container=%container.name)"
+  priority: CRITICAL
+  tags: [host, malware, masquerade]
+
+- rule: Execution From Volatile Temp Or Memfd Path
+  desc: Detect execution of binaries dropped into /tmp, /var/tmp, /dev/shm, or memfd.
+  condition: >
+    evt.type in (execve, execveat) and
+    (proc.exepath pmatch (volatile_exec_dirs) or proc.exepath startswith "memfd:")
+  output: "Volatile binary execution (exe=%proc.exepath pid=%proc.pid parent=%proc.pname user=%user.name container=%container.name)"
+  priority: CRITICAL
+  tags: [host, container, malware]
+
+- rule: Unexpected Shell Or Downloader Inside Sub2API Container
+  desc: >
+    Sub2API and responseguard containers should not spawn interactive shells or
+    download tools beyond the verified localhost /health probe and entrypoint script.
+  condition: >
+    spawned_process and is_sub2api_container and
+    proc.name in (sh, bash, dash, ash, zsh, curl, wget, nc, ncat, socat, python, python3, perl, ruby) and
+    not is_sub2api_legit_healthcheck and
+    not is_sub2api_legit_entrypoint
+  output: "Unexpected shell or downloader in app container (container=%container.name proc=%proc.name parent=%proc.pname)"
+  priority: CRITICAL
+  tags: [container, sub2api]
+
+- rule: Unexpected Outbound UDP From Sub2API Container
+  desc: Detect potential QUIC/UDP C2 traffic originating from Sub2API or responseguard containers.
+  condition: >
+    outbound and fd.l4proto = udp and is_sub2api_container and
+    not fd.sport in (53, 123) and not fd.rport in (53, 123)
+  output: "Unexpected outbound UDP from app container (container=%container.name conn=%fd.name proc=%proc.name)"
+  priority: WARNING
+  tags: [container, network, quic]
+
+- rule: Security Guard State Or Baseline Tampered
+  desc: Detect unauthorized writes to hostwatch baseline or responseguard rules/isolation state.
+  condition: >
+    open_write and
+    (fd.name startswith "/etc/hostwatch/" or
+     fd.name startswith "/etc/responseguard/" or
+     fd.name startswith "/var/lib/responseguard/") and
+    not proc.name in (hostwatch, responseguard, canaryprobe)
+  output: "Unauthorized write to security guard files (file=%fd.name proc=%proc.name user=%user.name)"
+  priority: CRITICAL
+  tags: [host, tampering]

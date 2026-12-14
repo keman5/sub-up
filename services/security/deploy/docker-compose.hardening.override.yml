@@ -1,0 +1,32 @@
+# Non-invasive Docker Compose hardening override for Sub2API.
+# Usage (from repository root):
+#   docker compose -f deploy/docker-compose.yml -f services/security/deploy/docker-compose.hardening.override.yml config
+#   docker compose -f deploy/docker-compose.yml -f services/security/deploy/docker-compose.hardening.override.yml up -d
+#
+# Notes:
+# - deploy/docker-compose.yml already sets `security_opt: [no-new-privileges:true]`,
+#   so this override intentionally omits `security_opt` to avoid duplicate entries.
+# - deploy/docker-entrypoint.sh starts as root to chown /app/data and drop privileges
+#   via `su-exec sub2api` (UID/GID 1000). Keeping ONLY SETUID/SETGID/CHOWN/FOWNER
+#   preserves startup compatibility while removing dangerous capabilities (NET_RAW,
+#   SYS_ADMIN, SYS_PTRACE, etc.). If you pre-chown /app/data to 1000:1000, you can
+#   instead set `user: "1000:1000"` and remove `cap_add` entirely.
+
+services:
+  sub2api:
+    read_only: true
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+      - CHOWN
+      - FOWNER
+    pids_limit: 512
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=128m
+      - /var/tmp:rw,noexec,nosuid,nodev,size=64m
+    # Optional: when connecting containerized Sub2API to a host-side responseguard
+    # bound to a dedicated Docker bridge IP (not 0.0.0.0), or using host-gateway:
+    # extra_hosts:
+    #   - "host.docker.internal:host-gateway"

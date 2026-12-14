@@ -1,0 +1,58 @@
+[Unit]
+Description=Sub2API Independent Response Guard (%i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=responseguard
+Group=responseguard
+EnvironmentFile=/etc/responseguard/%i.env
+# Recommended staged rollout in /etc/responseguard/pool-a.env:
+#   Phase 1 (observation): ACTION=observe, AUTO_ISOLATE=none
+#   Phase 2 (single-req):  ACTION=block-high, AUTO_ISOLATE=none
+#   Phase 3 (vetted IOCs): ACTION=block-high, AUTO_ISOLATE=confirmed
+# Example /etc/responseguard/pool-a.env:
+#   LISTEN=127.0.0.1:9701
+#   UPSTREAM=https://provider.example
+#   MODE=heuristic
+#   ACTION=observe
+#   AUTO_ISOLATE=none
+#   STREAM_MODE=tool-buffer
+#   TRIP_HITS=2
+#   BLOCK_STATUS=400
+#   CONCURRENCY=32
+#   MAX_MEMORY_MB=128
+#   ALERT_WEBHOOK=https://alerts.example/hook
+#   ALERT_TOKEN=...
+ExecStart=/usr/local/bin/responseguard \
+  -channel %i \
+  -listen ${LISTEN} \
+  -upstream ${UPSTREAM} \
+  -mode ${MODE} \
+  -action ${ACTION} \
+  -auto-isolate ${AUTO_ISOLATE} \
+  -stream-mode ${STREAM_MODE} \
+  -rules /etc/responseguard/confirmed.txt \
+  -state /var/lib/responseguard \
+  -forensics-dir /var/lib/responseguard/forensics \
+  -trip-hits ${TRIP_HITS} \
+  -block-status ${BLOCK_STATUS} \
+  -concurrency ${CONCURRENCY} \
+  -max-memory-mb ${MAX_MEMORY_MB}
+Restart=always
+RestartSec=3
+
+# Systemd sandboxing
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/responseguard
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target

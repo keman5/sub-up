@@ -1,0 +1,27 @@
+[Unit]
+Description=Independent Upstream LLM Poisoning Canary Probe
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=canaryprobe
+Group=canaryprobe
+# Share the responseguard group (with chmod 0770 /var/lib/responseguard) so canaryprobe
+# can drop CHANNEL.isolated markers for automatic quarantine without root privileges.
+SupplementaryGroups=responseguard
+EnvironmentFile=/etc/canaryprobe/env
+ExecStart=/usr/local/bin/canaryprobe \
+  -config /etc/canaryprobe/targets.json \
+  -rules /etc/responseguard/confirmed.txt \
+  -forensics-dir /var/lib/canaryprobe/forensics \
+  -once
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/canaryprobe /var/lib/responseguard
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6
+LockPersonality=true
+MemoryDenyWriteExecute=true

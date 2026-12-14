@@ -1,0 +1,12 @@
+# Confirmed high-risk indicators (case-insensitive literal match, 8-512 bytes, max 512 lines).
+# ONLY add verified, malware-specific IOCs (confirmed C2 domains, drop URLs, payload hashes,
+# or unique trojan artifact paths).
+#
+# NEVER add generic OS paths (such as /sbin/init, /etc/crontab, /tmp) or ordinary dev keywords
+# here; normal operational commands could trigger false blocks or channel isolation.
+# Unknown malware behaviors are handled by `-mode heuristic` (which does NOT auto-isolate).
+#
+# Example entries (uncomment and replace with real verified incident IOCs):
+# evil-drop-domain.example
+# c5f50d70482b88f9e41d947093e4012fcef5a81f66a8f
+.font-linux

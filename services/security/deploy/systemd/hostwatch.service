@@ -1,0 +1,30 @@
+[Unit]
+Description=Independent Host File Integrity, Procwatch, and Falco Monitor
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/hostwatch/env
+# Example /etc/hostwatch/env:
+#   EXTRA_PATHS=/opt/sub2api-deploy/docker-compose.yml,/opt/sub2api-ap1-deploy/docker-compose.yml,/etc/caddy/*,/opt/51token-home/*,/usr/local/bin/responseguard,/etc/responseguard/*
+#   ALERT_WEBHOOK=https://alerts.example/hook
+#   ALERT_TOKEN=...
+ExecStart=/usr/local/bin/hostwatch \
+  -baseline /etc/hostwatch/baseline.json \
+  -extra-paths ${EXTRA_PATHS} \
+  -procwatch=true \
+  -falco=true
+Restart=always
+RestartSec=5
+
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectControlGroups=true
+ProtectKernelTunables=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+[Install]
+WantedBy=multi-user.target
