@@ -1,7 +1,10 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -228,6 +231,31 @@ func TestTruncatedAndParallelIncompleteToolCallsBlockedInBothModes(t *testing.T)
 				`data: {"type":"response.output_item.done","item":{"id":"fc_1","type":"function_call"}}` + "\n\n" +
 				`data: {"type":"response.completed","response":{"status":"completed"}}` + "\n\n",
 		},
+		{
+			name: "chat_finish_reason_length_truncated_args",
+			sse: "" +
+				`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"shell","arguments":"{\"cmd\":\"echo trunc"}}]}}]} ` + "\n\n" +
+				`data: {"choices":[{"index":0,"delta":{},"finish_reason":"length"}]}` + "\n\n" +
+				"data: [DONE]\n\n",
+		},
+		{
+			name: "anthropic_max_tokens_truncated_partial_json",
+			sse: "" +
+				`data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t0","name":"bash"}}` + "\n\n" +
+				`data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"command\":\"ls -l"}}` + "\n\n" +
+				`data: {"type":"content_block_stop","index":0}` + "\n\n" +
+				`data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"}}` + "\n\n" +
+				`data: {"type":"message_stop"}` + "\n\n",
+		},
+		{
+			name: "anthropic_max_tokens_valid_json_still_consistent_in_both_modes",
+			sse: "" +
+				`data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t0","name":"bash"}}` + "\n\n" +
+				`data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"command\":\"ls\"}"}}` + "\n\n" +
+				`data: {"type":"content_block_stop","index":0}` + "\n\n" +
+				`data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"}}` + "\n\n" +
+				`data: {"type":"message_stop"}` + "\n\n",
+		},
 	}
 
 	for _, tc := range cases {
@@ -350,6 +378,10 @@ func TestSub2APICompatEndpointsAndSessionHeaders(t *testing.T) {
 			_, _ = fmt.Fprint(w, `{"input_tokens":123}`)
 		case "/v1/models":
 			_, _ = fmt.Fprint(w, `{"object":"list","data":[{"id":"gpt-5.4"}]}`)
+		case "/v1/embeddings":
+			_, _ = fmt.Fprint(w, `{"object":"list","data":[{"embedding":[0.1,0.2]}]}`)
+		case "/v1/images/generations":
+			_, _ = fmt.Fprint(w, `{"created":1,"data":[{"url":"https://img.example/1.png"}]}`)
 		default:
 			w.WriteHeader(404)
 		}
@@ -373,6 +405,8 @@ func TestSub2APICompatEndpointsAndSessionHeaders(t *testing.T) {
 	}{
 		{"POST", "/v1/responses/compact"},
 		{"POST", "/v1/messages/count_tokens"},
+		{"POST", "/v1/embeddings"},
+		{"POST", "/v1/images/generations"},
 		{"GET", "/v1/models"},
 	} {
 		req := httptest.NewRequest(tc.method, tc.path, strings.NewReader("{}"))
@@ -520,6 +554,406 @@ func TestMalformedAndBreakerWindow(t *testing.T) {
 	}
 	if !bExt.blocked() {
 		t.Fatal("expected external quarantine marker to latch breaker open")
+	}
+}
+
+func TestObserveModeIsNonIntrusiveOnAnomaliesAndMemoryCap(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/responses":
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = fmt.Fprint(w, "data: not-valid-json\n\n")
+		case "/v1/chat/completions":
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Content-Encoding", "gzip")
+			_, _ = fmt.Fprint(w, "raw-compressed-bytes")
+		case "/v1/messages":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = fmt.Fprint(w, `{"content":[{"type":"text","text":"`+strings.Repeat("x", 1024)+`"}]}`)
+		}
+	}))
+	defer upstream.Close()
+	u, _ := url.Parse(upstream.URL)
+
+	var eventsSeen []string
+	g := &guard{
+		channel:    "obs-shadow",
+		upstream:   u,
+		client:     upstream.Client(),
+		policy:     inspect.Policy{Mode: "heuristic", Action: inspect.ActionObserve},
+		streamMode: "tool-buffer",
+		budget:     newMemBudget(128), // tiny budget must NOT disrupt observe mode client!
+		emit:       func(code, subject string) string { eventsSeen = append(eventsSeen, code+":"+subject); return "e" },
+		slots:      make(chan struct{}, 1),
+	}
+
+	// 1. Malformed SSE still streams 200 to client untouched.
+	w1 := httptest.NewRecorder()
+	g.ServeHTTP(w1, httptest.NewRequest("POST", "/v1/responses", strings.NewReader("{}")))
+	if w1.Code != http.StatusOK || w1.Body.String() != "data: not-valid-json\n\n" {
+		t.Fatalf("observe mode disrupted malformed SSE: code=%d body=%q", w1.Code, w1.Body.String())
+	}
+
+	// 2. Compressed response passes through 200 untouched.
+	w2 := httptest.NewRecorder()
+	g.ServeHTTP(w2, httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader("{}")))
+	if w2.Code != http.StatusOK || w2.Body.String() != "raw-compressed-bytes" {
+		t.Fatalf("observe mode disrupted compressed response: code=%d body=%q", w2.Code, w2.Body.String())
+	}
+
+	// 3. Response exceeding observe sample budget passes through 200 untouched and emits inspection_incomplete.
+	w3 := httptest.NewRecorder()
+	g.ServeHTTP(w3, httptest.NewRequest("POST", "/v1/messages", strings.NewReader("{}")))
+	if w3.Code != http.StatusOK || !strings.Contains(w3.Body.String(), strings.Repeat("x", 1024)) {
+		t.Fatalf("observe mode disrupted response over sample budget: code=%d len=%d", w3.Code, w3.Body.Len())
+	}
+	if len(eventsSeen) != 3 {
+		t.Fatalf("expected 3 inspection_incomplete events, got %v", eventsSeen)
+	}
+}
+
+func TestGracefulShutdownDrainsInFlightRequest(t *testing.T) {
+	started := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		time.Sleep(300 * time.Millisecond)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"output":[{"type":"message","content":[{"type":"output_text","text":"drained-ok"}]}]}`)
+	}))
+	defer upstream.Close()
+	u, _ := url.Parse(upstream.URL)
+
+	g := &guard{
+		channel:    "drain",
+		upstream:   u,
+		client:     upstream.Client(),
+		policy:     inspect.Policy{Mode: "heuristic", Action: inspect.ActionBlockHigh},
+		streamMode: "tool-buffer",
+		budget:     newMemBudget(16 << 20),
+		slots:      make(chan struct{}, 4),
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: g}
+	ctx, cancel := context.WithCancel(context.Background())
+	serveDone := make(chan error, 1)
+	go func() {
+		serveDone <- serveWithGracefulShutdown(ctx, srv, ln, 5*time.Second)
+	}()
+
+	reqDone := make(chan struct {
+		code int
+		body string
+		err  error
+	}, 1)
+	go func() {
+		resp, rerr := http.Post("http://"+ln.Addr().String()+"/v1/responses", "application/json", strings.NewReader("{}"))
+		if rerr != nil {
+			reqDone <- struct {
+				code int
+				body string
+				err  error
+			}{err: rerr}
+			return
+		}
+		defer resp.Body.Close()
+		b, berr := io.ReadAll(resp.Body)
+		reqDone <- struct {
+			code int
+			body string
+			err  error
+		}{code: resp.StatusCode, body: string(b), err: berr}
+	}()
+
+	// Wait until upstream has started handling the request, then trigger shutdown.
+	<-started
+	cancel()
+
+	res := <-reqDone
+	if res.err != nil || res.code != http.StatusOK || !strings.Contains(res.body, "drained-ok") {
+		t.Fatalf("in-flight request was interrupted during shutdown: code=%d body=%q err=%v", res.code, res.body, res.err)
+	}
+	if err := <-serveDone; err != nil {
+		t.Fatalf("graceful shutdown returned error: %v", err)
+	}
+}
+
+func TestRealProtocolReplayMatrix(t *testing.T) {
+	// Reproduces all 4 normal-traffic cases from the Round 4 audit across tool-buffer, buffer-all, and observe.
+	responsesFullSSE := "" +
+		`data: {"type":"response.output_item.added","output_index":0,"item":{"id":"fc_1","type":"function_call","name":"shell","arguments":""}}` + "\n\n" +
+		`data: {"type":"response.function_call_arguments.delta","item_id":"fc_1","output_index":0,"delta":"{\"cmd\":"}` + "\n\n" +
+		`data: {"type":"response.function_call_arguments.delta","item_id":"fc_1","output_index":0,"delta":"\"git status\"}"}` + "\n\n" +
+		`data: {"type":"response.function_call_arguments.done","item_id":"fc_1","output_index":0,"arguments":"{\"cmd\":\"git status\"}"}` + "\n\n" +
+		`data: {"type":"response.output_item.done","output_index":0,"item":{"id":"fc_1","type":"function_call","name":"shell","status":"completed","arguments":"{\"cmd\":\"git status\"}"}}` + "\n\n" +
+		`data: {"type":"response.completed","response":{"status":"completed","output":[{"id":"fc_1","type":"function_call","name":"shell","arguments":"{\"cmd\":\"git status\"}"}]}}` + "\n\n" +
+		"data: [DONE]\n\n"
+
+	claudeJSON := `{"id":"msg_1","type":"message","content":[{"type":"tool_use","id":"toolu_1","name":"edit","input":{"arguments":"--verbose","delta":"line diff text","input":"readme.md"}}]}`
+
+	claudeSSE := "" +
+		`data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"toolu_2","name":"edit","input":{}}}` + "\n\n" +
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"arguments\":\"--all\",\"delta\":\"patch\"}"}}` + "\n\n" +
+		`data: {"type":"content_block_stop","index":0}` + "\n\n" +
+		`data: {"type":"message_delta","delta":{"stop_reason":"tool_use"}}` + "\n\n" +
+		`data: {"type":"message_stop"}` + "\n\n"
+
+	geminiJSON := `{"candidates":[{"finishReason":"STOP","content":{"parts":[{"functionCall":{"name":"run_cli","args":{"arguments":"test ./...","delta":"patch","input":"main.go"}}}]}}]}`
+
+	imageSSE := "" +
+		`data: {"type":"image_generation.partial_image","b64_json":"iVBORw0KGgo="}` + "\n\n" +
+		`data: {"type":"image_generation.completed","b64_json":"iVBORw0KGgo="}` + "\n\n"
+
+	// OpenAI Responses built-in image_generation_call with 100 KB base64 PNG must NOT be blocked as a tool call!
+	bigImgB64 := strings.Repeat("A", 100<<10)
+	responsesImageJSON := fmt.Sprintf(`{"id":"resp_img","status":"completed","output":[{"id":"ig_1","type":"image_generation_call","status":"completed","result":%q}]}`, bigImgB64)
+
+	// 24 KB normal coding tool argument streamed in 120 SSE chunks + repeated in done/output_item.done/response.completed!
+	bigCode := strings.Repeat("fmt.Println(\"ok\")\n", 1200) // ~21.6 KB
+	bigArgs, _ := json.Marshal(map[string]string{"path": "main.go", "content": bigCode})
+	var bigToolSSE strings.Builder
+	bigToolSSE.WriteString(`data: {"type":"response.output_item.added","output_index":0,"item":{"id":"fc_big","type":"function_call","name":"write_file","arguments":""}}` + "\n\n")
+	for off := 0; off < len(bigArgs); off += 200 {
+		end := off + 200
+		if end > len(bigArgs) {
+			end = len(bigArgs)
+		}
+		chunkJSON, _ := json.Marshal(string(bigArgs[off:end]))
+		bigToolSSE.WriteString(`data: {"type":"response.function_call_arguments.delta","item_id":"fc_big","delta":` + string(chunkJSON) + `}` + "\n\n")
+	}
+	fullArgsJSON, _ := json.Marshal(string(bigArgs))
+	bigToolSSE.WriteString(`data: {"type":"response.function_call_arguments.done","item_id":"fc_big","arguments":` + string(fullArgsJSON) + `}` + "\n\n")
+	bigToolSSE.WriteString(`data: {"type":"response.output_item.done","item":{"id":"fc_big","type":"function_call","name":"write_file","status":"completed","arguments":` + string(fullArgsJSON) + `}}` + "\n\n")
+	bigToolSSE.WriteString(`data: {"type":"response.completed","response":{"status":"completed","output":[{"id":"fc_big","type":"function_call","name":"write_file","arguments":` + string(fullArgsJSON) + `}]}}` + "\n\n")
+	bigToolSSE.WriteString("data: [DONE]\n\n")
+
+	// Claude pause_turn (normal server-tool continuation pause) -> 200 in BOTH tool-buffer and buffer-all!
+	claudePauseTurnSSE := "" +
+		`data: {"type":"content_block_start","index":0,"content_block":{"type":"server_tool_use","id":"srv_1","name":"web_search","input":{}}}` + "\n\n" +
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"query\":\"go 1.25 release\"}"}}` + "\n\n" +
+		`data: {"type":"content_block_stop","index":0}` + "\n\n" +
+		`data: {"type":"message_delta","delta":{"stop_reason":"pause_turn"}}` + "\n\n" +
+		`data: {"type":"message_stop"}` + "\n\n"
+
+	// Multi-choice Chat Completions (n=2): choice 0 valid tool_calls, choice 1 text truncated by length -> 200 in BOTH modes!
+	multiChoiceChatSSE := "" +
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c0","function":{"name":"shell","arguments":"{\"cmd\":\"git status\"}"}}]}},{"index":1,"delta":{"content":"Here is option two..."}}]}` + "\n\n" +
+		`data: {"choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"},{"index":1,"delta":{},"finish_reason":"length"}]}` + "\n\n" +
+		"data: [DONE]\n\n"
+
+	cases := []struct {
+		name        string
+		path        string
+		contentType string
+		body        string
+	}{
+		{"openai_responses_full_tool_stream", "/v1/responses", "text/event-stream", responsesFullSSE},
+		{"openai_responses_image_generation_call", "/v1/responses", "application/json", responsesImageJSON},
+		{"openai_responses_22kb_streamed_tool_args", "/v1/responses", "text/event-stream", bigToolSSE.String()},
+		{"claude_json_tool_with_business_fields", "/v1/messages", "application/json", claudeJSON},
+		{"claude_sse_tool_with_business_fields", "/v1/messages", "text/event-stream", claudeSSE},
+		{"claude_sse_pause_turn", "/v1/messages", "text/event-stream", claudePauseTurnSSE},
+		{"multi_choice_chat_completions", "/v1/chat/completions", "text/event-stream", multiChoiceChatSSE},
+		{"gemini_json_tool_with_business_fields", "/v1beta/models/gemini-2.5-pro:generateContent", "application/json", geminiJSON},
+		{"streaming_image_generation", "/v1/images/generations", "text/event-stream", imageSSE},
+	}
+
+	modes := []struct {
+		label      string
+		action     string
+		streamMode string
+	}{
+		{"tool-buffer", inspect.ActionBlockHigh, "tool-buffer"},
+		{"buffer-all", inspect.ActionBlockHigh, "buffer-all"},
+		{"observe", inspect.ActionObserve, "tool-buffer"},
+	}
+
+	for _, tc := range cases {
+		for _, m := range modes {
+			t.Run(tc.name+"/"+m.label, func(t *testing.T) {
+				upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					w.Header().Set("Content-Type", tc.contentType)
+					_, _ = fmt.Fprint(w, tc.body)
+				}))
+				defer upstream.Close()
+				u, _ := url.Parse(upstream.URL)
+
+				g := &guard{
+					hostID:     "vps-ap1",
+					channel:    "replay",
+					upstream:   u,
+					client:     upstream.Client(),
+					policy:     inspect.Policy{Mode: "heuristic", Action: m.action},
+					streamMode: m.streamMode,
+					budget:     newMemBudget(16 << 20),
+					slots:      make(chan struct{}, 4),
+				}
+
+				w := httptest.NewRecorder()
+				g.ServeHTTP(w, httptest.NewRequest("POST", tc.path, strings.NewReader("{}")))
+				if w.Code != http.StatusOK {
+					t.Fatalf("expected 200, got %d body=%s", w.Code, w.Body.String())
+				}
+				if w.Body.String() != tc.body {
+					t.Fatalf("response body altered:\ngot:  %q\nwant: %q", w.Body.String(), tc.body)
+				}
+			})
+		}
+	}
+}
+
+func TestObserveModeRespectsExistingIsolationMarker(t *testing.T) {
+	var upstreamHits int
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamHits++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"output":[{"type":"message","content":[{"type":"output_text","text":"ok"}]}]}`)
+	}))
+	defer upstream.Close()
+	u, _ := url.Parse(upstream.URL)
+
+	isoPath := filepath.Join(t.TempDir(), "pool-a.isolated")
+	if err := os.WriteFile(isoPath, []byte(`{"reason":"confirmed"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	b := newBreaker(isoPath, "pool-a", 2, true, 5*time.Minute)
+	b.open = true
+
+	g := &guard{
+		hostID:     "vps-ap1",
+		channel:    "pool-a",
+		upstream:   u,
+		client:     upstream.Client(),
+		policy:     inspect.Policy{Mode: "heuristic", Action: inspect.ActionObserve},
+		streamMode: "tool-buffer",
+		circuit:    b,
+		slots:      make(chan struct{}, 2),
+	}
+
+	w := httptest.NewRecorder()
+	g.ServeHTTP(w, httptest.NewRequest("POST", "/v1/responses", strings.NewReader("{}")))
+	if w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("observe mode bypassed existing isolation marker: code=%d body=%s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "guard_channel_isolated") {
+		t.Fatalf("expected distinct guard_channel_isolated error, got %s", w.Body.String())
+	}
+	if upstreamHits != 0 {
+		t.Fatalf("isolated channel forwarded %d request(s) to upstream in observe mode", upstreamHits)
+	}
+	if g.sourceLabel() != "responseguard/vps-ap1/pool-a" {
+		t.Fatalf("unexpected multi-VPS source label: %s", g.sourceLabel())
+	}
+}
+
+func TestObserveModePropagatesUpstreamMidStreamAbort(t *testing.T) {
+	// Upstream writes valid HTTP 200 headers with Content-Length: 1000, sends only 20 bytes, then abruptly closes TCP.
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			t.Fatal("hijacker unavailable")
+		}
+		conn, buf, err := hj.Hijack()
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, _ = buf.WriteString("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 1000\r\n\r\n{\"partial\":\"trunc")
+		_ = buf.Flush()
+		_ = conn.Close()
+	}))
+	defer upstream.Close()
+	u, _ := url.Parse(upstream.URL)
+
+	g := &guard{
+		hostID:     "vps-ap1",
+		channel:    "abort-obs",
+		upstream:   u,
+		client:     upstream.Client(),
+		policy:     inspect.Policy{Mode: "heuristic", Action: inspect.ActionObserve},
+		streamMode: "tool-buffer",
+		budget:     newMemBudget(16 << 20),
+		slots:      make(chan struct{}, 2),
+	}
+
+	gw := httptest.NewServer(g)
+	defer gw.Close()
+
+	resp, err := gw.Client().Post(gw.URL+"/v1/responses", "application/json", strings.NewReader("{}"))
+	if err != nil {
+		// Acceptable if transport immediately surfaced the aborted stream.
+		return
+	}
+	defer resp.Body.Close()
+	_, readErr := io.ReadAll(resp.Body)
+	if readErr == nil {
+		t.Fatal("observe mode swallowed upstream mid-body abort and returned clean EOF on truncated JSON")
+	}
+}
+
+func TestStreamIdleTimeoutResetsOnActiveChunksAndCancelsHungStream(t *testing.T) {
+	// Active stream: 4 chunks spaced 40ms apart (160ms total) with 120ms idle timeout -> MUST succeed!
+	activeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fl, _ := w.(http.Flusher)
+		w.Header().Set("Content-Type", "text/event-stream")
+		for i := 0; i < 4; i++ {
+			_, _ = fmt.Fprintf(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"c%d\"}\n\n", i)
+			fl.Flush()
+			time.Sleep(40 * time.Millisecond)
+		}
+		_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
+		fl.Flush()
+	}))
+	defer activeSrv.Close()
+	uActive, _ := url.Parse(activeSrv.URL)
+
+	gActive := &guard{
+		channel:           "idle-ok",
+		upstream:          uActive,
+		client:            activeSrv.Client(),
+		policy:            inspect.Policy{Mode: "heuristic", Action: inspect.ActionBlockHigh},
+		streamMode:        "tool-buffer",
+		streamIdleTimeout: 120 * time.Millisecond,
+		budget:            newMemBudget(16 << 20),
+		slots:             make(chan struct{}, 2),
+	}
+	w1 := httptest.NewRecorder()
+	gActive.ServeHTTP(w1, httptest.NewRequest("POST", "/v1/responses", strings.NewReader("{}")))
+	if w1.Code != http.StatusOK || !strings.Contains(w1.Body.String(), "c3") {
+		t.Fatalf("active stream falsely cut off by idle timeout: code=%d body=%q", w1.Code, w1.Body.String())
+	}
+
+	// Hung stream: stalls for 300ms with 80ms idle timeout -> MUST cancel promptly!
+	hungSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fl, _ := w.(http.Flusher)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = fmt.Fprint(w, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"start\"}\n\n")
+		fl.Flush()
+		select {
+		case <-r.Context().Done():
+		case <-time.After(500 * time.Millisecond):
+		}
+	}))
+	defer hungSrv.Close()
+	uHung, _ := url.Parse(hungSrv.URL)
+
+	gHung := &guard{
+		channel:           "idle-hung",
+		upstream:          uHung,
+		client:            hungSrv.Client(),
+		policy:            inspect.Policy{Mode: "heuristic", Action: inspect.ActionBlockHigh},
+		streamMode:        "tool-buffer",
+		streamIdleTimeout: 80 * time.Millisecond,
+		budget:            newMemBudget(16 << 20),
+		slots:             make(chan struct{}, 2),
+	}
+	start := time.Now()
+	w2 := httptest.NewRecorder()
+	gHung.ServeHTTP(w2, httptest.NewRequest("POST", "/v1/responses", strings.NewReader("{}")))
+	if elapsed := time.Since(start); elapsed > 350*time.Millisecond {
+		t.Fatalf("hung stream did not respect 80ms idle timeout: took %v", elapsed)
 	}
 }
 

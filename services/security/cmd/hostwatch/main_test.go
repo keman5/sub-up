@@ -60,19 +60,46 @@ func TestIntegrityExtraPathsAndPartialFailureResilience(t *testing.T) {
 	}
 }
 
-func TestFalcoPrivacy(t *testing.T) {
+func TestFalcoPrivacyAndNonJSONParseDegradation(t *testing.T) {
 	data := `{"priority":"Notice","rule":"ignore"}
 {"priority":"Warning","rule":"alert","output":"sensitive"}
 `
 	n := 0
+	parseHealthy := true
 	err := readFalco(strings.NewReader(data), func(code, subject string) {
 		if code != "falco_alert" || subject != "alert" {
 			t.Errorf("unexpected event %s %s", code, subject)
 		}
 		n++
-	})
-	if err != nil || n != 1 {
-		t.Fatal(err, n)
+	}, func(ok bool) { parseHealthy = ok })
+	if err != nil || n != 1 || !parseHealthy {
+		t.Fatal(err, n, parseHealthy)
+	}
+
+	// Plain-text (non-JSON) Falco output must trigger falco_parse_failed and degrade health!
+	h := newSubsystemHealth(false, true)
+	h.setFalcoService(true)
+	h.setFalcoFeed(true)
+	if h.summary() != "ok" {
+		t.Fatalf("expected ok before bad lines, got %s", h.summary())
+	}
+	var parseCodes []string
+	plainLogs := "17:40:00.123: Critical Process masquerade detected\n17:40:01.456: Warning another line\n"
+	if err := readFalco(strings.NewReader(plainLogs), func(code, subject string) {
+		parseCodes = append(parseCodes, code+":"+subject)
+	}, h.setFalcoParse); err != nil {
+		t.Fatal(err)
+	}
+	if len(parseCodes) != 1 || parseCodes[0] != "falco_parse_failed:non_json_output" {
+		t.Fatalf("expected single falco_parse_failed event, got %v", parseCodes)
+	}
+	if h.summary() != "degraded:falco" {
+		t.Fatalf("expected degraded:falco on non-JSON Falco output, got %s", h.summary())
+	}
+	h.setFalcoFeed(false)
+	h.setFalcoFeed(true)
+	if err := readFalco(strings.NewReader(data), func(string, string) {}, h.setFalcoParse); err != nil || h.summary() != "ok" {
+		t.Fatalf("valid feed after reconnect: %s, %v", h.summary(), err)
 	}
 }
 
@@ -130,8 +157,18 @@ func TestProcWatchDetectsMasqueradeTmpAndDeletedExec(t *testing.T) {
 
 func TestSubsystemHealthSummary(t *testing.T) {
 	h := newSubsystemHealth(true, true)
+	// Before Falco service & feed confirm active, Falco must report degraded (never falsely ok).
+	if h.summary() != "degraded:falco" {
+		t.Fatalf("expected initial degraded:falco, got %s", h.summary())
+	}
+	h.setFalcoService(true)
+	// Service active alone is NOT enough when journalctl feed is down!
+	if h.summary() != "degraded:falco" {
+		t.Fatalf("expected degraded:falco when feed is down, got %s", h.summary())
+	}
+	h.setFalcoFeed(true)
 	if h.summary() != "ok" {
-		t.Fatalf("expected ok, got %s", h.summary())
+		t.Fatalf("expected ok once service and feed are healthy, got %s", h.summary())
 	}
 	h.setFIM(false)
 	h.setProc(false)

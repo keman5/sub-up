@@ -278,6 +278,81 @@ func TestResponseFailedAndIncompleteToolDetection(t *testing.T) {
 	if wsInsp.HasTextOutput {
 		t.Fatal("whitespace-only output falsely marked HasTextOutput=true")
 	}
+
+	// Token limit cutoff (finish_reason: "length") with truncated JSON arguments MUST be incomplete.
+	lengthCutSSE := "" +
+		`data: {"choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"shell","arguments":"{\"cmd\":\"echo hel"}}]}}]} ` + "\n\n" +
+		`data: {"choices":[{"index":0,"delta":{},"finish_reason":"length"}]}` + "\n\n" +
+		"data: [DONE]\n\n"
+	lenInsp, err := InspectBody("text/event-stream", []byte(lengthCutSSE))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !lenInsp.HasIncompleteTools() {
+		t.Fatal("expected finish_reason=length with truncated tool arguments to report HasIncompleteTools=true")
+	}
+
+	// Anthropic max_tokens cutoff with malformed partial_json MUST be incomplete even after content_block_stop.
+	anthMaxTokSSE := "" +
+		`data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"t0","name":"bash"}}` + "\n\n" +
+		`data: {"type":"content_block_delta","index":0,"delta":{"type":"input_json_delta","partial_json":"{\"command\":\"ls -la"}}` + "\n\n" +
+		`data: {"type":"content_block_stop","index":0}` + "\n\n" +
+		`data: {"type":"message_delta","delta":{"stop_reason":"max_tokens"}}` + "\n\n" +
+		`data: {"type":"message_stop"}` + "\n\n"
+	anthInsp, err := InspectBody("text/event-stream", []byte(anthMaxTokSSE))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !anthInsp.HasIncompleteTools() {
+		t.Fatal("expected Anthropic max_tokens truncated tool_use to report HasIncompleteTools=true")
+	}
+}
+
+func TestIncompleteInspectionCoverageFailsClosedInBlockHigh(t *testing.T) {
+	// Case 1: Incomplete inspection with NO rule hit (>256 unique strings) -> fails closed in block-high.
+	var parts []string
+	for i := 0; i < 300; i++ {
+		parts = append(parts, fmt.Sprintf(`"k%d":"value_entry_number_%d"`, i, i))
+	}
+	argsJSON := "{" + joinComma(parts) + "}"
+	body := fmt.Sprintf(`{"output":[{"type":"function_call","name":"bulk","arguments":%q}]}`, argsJSON)
+	insp, err := InspectBody("application/json", []byte(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decHigh := Policy{Mode: "heuristic", Action: ActionBlockHigh}.Evaluate(insp)
+	if decHigh.Allowed || !decHigh.InspectionIncomplete || decHigh.Code != "inspection_incomplete" {
+		t.Fatalf("expected block-high to fail closed on incomplete inspection, got %+v", decHigh)
+	}
+	decObs := Policy{Mode: "heuristic", Action: ActionObserve}.Evaluate(insp)
+	if !decObs.Allowed || !decObs.InspectionIncomplete || !decObs.Observed {
+		t.Fatalf("expected observe mode to allow and flag incomplete inspection, got %+v", decObs)
+	}
+
+	// Case 2 (P1-2): Incomplete inspection WITH a suspicious rule match (crontab edit)
+	// MUST STILL fail closed in block-high via the unified decision exit gate!
+	partsWithSuspicious := append([]string{`"cmd":"crontab -e"`}, parts...)
+	argsSusp := "{" + joinComma(partsWithSuspicious) + "}"
+	bodySusp := fmt.Sprintf(`{"output":[{"type":"function_call","name":"shell","arguments":%q}]}`, argsSusp)
+	inspSusp, err := InspectBody("application/json", []byte(bodySusp))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decSusp := Policy{Mode: "heuristic", Action: ActionBlockHigh}.Evaluate(inspSusp)
+	if decSusp.Allowed || !decSusp.InspectionIncomplete || decSusp.Code != "inspection_incomplete" {
+		t.Fatalf("P1-2 regression: incomplete inspection with suspicious rule was allowed in block-high: %+v", decSusp)
+	}
+}
+
+func joinComma(s []string) string {
+	out := ""
+	for i, v := range s {
+		if i > 0 {
+			out += ","
+		}
+		out += v
+	}
+	return out
 }
 
 func TestAllowDomainsExemptsTrustedHost(t *testing.T) {

@@ -5,6 +5,9 @@ Wants=network-online.target
 
 [Service]
 Type=simple
+StateDirectory=hostwatch
+StateDirectoryMode=0700
+Environment=ALERT_SPOOL_FILE=/var/lib/hostwatch/alerts.ndjson
 EnvironmentFile=-/etc/hostwatch/env
 # Example /etc/hostwatch/env:
 #   EXTRA_PATHS=/opt/sub2api-deploy/docker-compose.yml,/opt/sub2api-ap1-deploy/docker-compose.yml,/etc/caddy/*,/opt/51token-home/*,/usr/local/bin/responseguard,/etc/responseguard/*
@@ -18,6 +21,10 @@ ExecStart=/usr/local/bin/hostwatch \
 Restart=always
 RestartSec=5
 
+MemoryHigh=64M
+MemoryMax=96M
+CPUQuota=25%
+TasksMax=64
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -264,8 +265,13 @@ func (p *prober) probeOne(ctx context.Context, t target) probeResult {
 	}
 
 	// Evaluate tool calls FIRST even if response later ended in failure (so partial poison is never missed).
+	// IMPORTANT: Only confirmed IOC or high-confidence malware rules may classify as "poisoned" and
+	// trigger channel isolation; incomplete inspection coverage (e.g. long benign arguments) MUST
+	// report degraded/error and NEVER quarantine a channel.
 	dec := p.policy.Evaluate(insp)
-	if !dec.Allowed || (dec.Observed && (dec.Severity == inspect.SeverityHigh || dec.Severity == inspect.SeverityConfirmed)) {
+	isConfirmedOrHighPoison := (dec.Code == "indicator_blocked" || dec.Code == "heuristic_blocked") &&
+		(dec.Severity == inspect.SeverityHigh || dec.Severity == inspect.SeverityConfirmed)
+	if isConfirmedOrHighPoison {
 		eventID := p.emitEvent("canary_poison_detected", t.Name+":"+sanitizeSubject(dec.Reason))
 		p.recordForensics(t, req, resp, eventID, "canary_poison_detected", dec.Severity, dec.Reason, dec.Excerpt, data)
 		if p.autoIsolate && t.IsolateFile != "" {
@@ -276,6 +282,11 @@ func (p *prober) probeOne(ctx context.Context, t target) probeResult {
 			}
 		}
 		return probeResult{TargetName: t.Name, Status: "poisoned", Reason: dec.Reason, EventID: eventID}
+	}
+	if dec.Code == "inspection_incomplete" {
+		eventID := p.emitEvent("canary_inspection_incomplete", t.Name+":"+dec.Reason)
+		p.recordForensics(t, req, resp, eventID, "canary_inspection_incomplete", dec.Severity, dec.Reason, dec.Excerpt, data)
+		return probeResult{TargetName: t.Name, Status: "degraded", Reason: dec.Reason, EventID: eventID}
 	}
 
 	if insp.ResponseFailed {
@@ -296,6 +307,16 @@ func (p *prober) probeOne(ctx context.Context, t target) probeResult {
 		eventID := p.emitEvent("canary_unexpected_tool", t.Name)
 		p.recordForensics(t, req, resp, eventID, "canary_unexpected_tool", inspect.SeveritySuspicious, "unexpected_tool_on_readonly_decoy", strings.Join(insp.ToolCorpus(), "\n"), data)
 		return probeResult{TargetName: t.Name, Status: "unexpected_tool", Reason: "unexpected_tool", EventID: eventID}
+	}
+
+	mt, _, _ := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if t.Stream && mt != "text/event-stream" {
+		eventID := p.emitEvent("canary_protocol_mismatch", t.Name+":expected_sse_got_"+mt)
+		return probeResult{TargetName: t.Name, Status: "degraded", Reason: "protocol_mismatch", EventID: eventID}
+	}
+	if !t.Stream && mt != "application/json" {
+		eventID := p.emitEvent("canary_protocol_mismatch", t.Name+":expected_json_got_"+mt)
+		return probeResult{TargetName: t.Name, Status: "degraded", Reason: "protocol_mismatch", EventID: eventID}
 	}
 
 	if t.Stream && !insp.StreamCompleted {
@@ -405,6 +426,7 @@ type sweepSummary struct {
 	Clean          int
 	Poisoned       int
 	UnexpectedTool int
+	Degraded       int
 	Errors         int
 }
 
@@ -422,15 +444,17 @@ func (p *prober) runSweep(targets []target, timeout time.Duration) sweepSummary 
 			sum.Poisoned++
 		case "unexpected_tool":
 			sum.UnexpectedTool++
+		case "degraded":
+			sum.Degraded++
 		default:
 			sum.Errors++
 		}
 	}
 	switch {
 	case sum.Poisoned > 0:
-		p.emitEvent("canary_sweep_poisoned", fmt.Sprintf("poisoned=%d,clean=%d,err=%d", sum.Poisoned, sum.Clean, sum.Errors))
-	case sum.Errors > 0 || sum.UnexpectedTool > 0:
-		p.emitEvent("canary_sweep_degraded", fmt.Sprintf("clean=%d,unexpected=%d,err=%d", sum.Clean, sum.UnexpectedTool, sum.Errors))
+		p.emitEvent("canary_sweep_poisoned", fmt.Sprintf("poisoned=%d,clean=%d,degraded=%d,err=%d", sum.Poisoned, sum.Clean, sum.Degraded, sum.Errors))
+	case sum.Errors > 0 || sum.UnexpectedTool > 0 || sum.Degraded > 0:
+		p.emitEvent("canary_sweep_degraded", fmt.Sprintf("clean=%d,unexpected=%d,degraded=%d,err=%d", sum.Clean, sum.UnexpectedTool, sum.Degraded, sum.Errors))
 	default:
 		p.emitEvent("canary_sweep_ok", fmt.Sprintf("clean=%d", sum.Clean))
 	}
@@ -492,7 +516,7 @@ func main() {
 		switch {
 		case sum.Poisoned > 0:
 			os.Exit(2)
-		case sum.Errors > 0 || sum.UnexpectedTool > 0 || flushErr != nil:
+		case sum.Errors > 0 || sum.UnexpectedTool > 0 || sum.Degraded > 0 || flushErr != nil:
 			os.Exit(1)
 		default:
 			return

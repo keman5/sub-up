@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"io"
 	"log"
@@ -28,20 +29,27 @@ import (
 )
 
 const (
-	defaultMaxResponseMB = 16
-	maxAllowedResponseMB = 64
-	defaultConcurrency   = 32
-	maxConcurrency       = 512
-	defaultMaxMemoryMB   = 128
-	maxSSEEventBytes     = 2 << 20
-	maxForensicsCapture  = 128 << 10
-	maxReadOnlyRespBytes = 4 << 20
-	maxUpstreamErrorBody = 64 << 10
+	defaultMaxRequestMB      = 256
+	maxAllowedRequestMB      = 512
+	defaultMaxResponseMB     = 16
+	maxAllowedResponseMB     = 128
+	defaultConcurrency       = 32
+	maxConcurrency           = 512
+	defaultMaxMemoryMB       = 128
+	defaultRespHeaderTimeout = 600 * time.Second // Matches Sub2API gateway.response_header_timeout (600s)
+	defaultStreamIdleTimeout = 900 * time.Second // Matches Sub2API image_stream_data_interval_timeout (900s)
+	maxSSEEventBytes         = 2 << 20
+	maxForensicsCapture      = 128 << 10
+	maxPassthroughBytes      = 32 << 20
+	maxUpstreamErrorBody     = 64 << 10
+	maxObserveSample         = 4 << 20
 )
 
 var (
-	postEndpoint = regexp.MustCompile(`^/(v1/(responses(/compact)?|chat/completions|messages(/count_tokens)?)|v1(beta)?/models/[a-zA-Z0-9_.-]+:(streamGenerateContent|generateContent))$`)
-	getEndpoint  = regexp.MustCompile(`^/(v1|v1beta)/models(/[a-zA-Z0-9_.:-]+)?$`)
+	inspectedPostEndpoint = regexp.MustCompile(`^/(v1/(responses(/compact)?|chat/completions|messages(/count_tokens)?)|v1(beta)?/models/[a-zA-Z0-9_.-]+:(streamGenerateContent|generateContent))$`)
+	jsonPostEndpoint      = regexp.MustCompile(`^/v1/embeddings$`)
+	mediaPostEndpoint     = regexp.MustCompile(`^/v1/images/(generations|edits|variations)$`)
+	getEndpoint           = regexp.MustCompile(`^/(v1|v1beta)/models(/[a-zA-Z0-9_.:-]+)?$`)
 )
 
 // memBudget enforces a process-wide cap on buffered bytes so responseguard cannot
@@ -81,38 +89,109 @@ func (m *memBudget) release(n int64) {
 }
 
 type guard struct {
-	channel         string
-	upstream        *url.URL
-	client          *http.Client
-	policy          inspect.Policy
-	streamMode      string // "tool-buffer" or "buffer-all"
-	observeFailOpen bool   // only valid when policy.Action == ActionObserve
-	blockStatus     int    // HTTP status for security blocks (default 400: deterministic client error in Sub2API)
-	isolatedStatus  int    // HTTP status when channel is isolated (default 503)
-	maxResponse     int64
-	budget          *memBudget
-	circuit         *breaker
-	emit            func(string, string) string
-	forensics       *forensics.Writer
-	slots           chan struct{}
+	hostID            string
+	channel           string
+	upstream          *url.URL
+	client            *http.Client
+	policy            inspect.Policy
+	streamMode        string // "tool-buffer" or "buffer-all"
+	blockStatus       int    // HTTP status for security blocks (default 400: deterministic client error in Sub2API)
+	isolatedStatus    int    // HTTP status when channel is isolated (default 503)
+	streamIdleTimeout time.Duration
+	maxRequest        int64
+	maxResponse       int64
+	budget            *memBudget
+	circuit           *breaker
+	emit              func(string, string) string
+	forensics         *forensics.Writer
+	slots             chan struct{}
 }
 
-// reject writes a deterministic JSON error that avoids Sub2API shouldFailoverOn400
-// compatibility keywords (model_not_found, tools, tool_use, thinking, signature, beta).
-func reject(w http.ResponseWriter, code int) {
+// idleTimeoutReader enforces a per-read idle deadline on long-lived upstream streams
+// by cancelling the request context if no bytes arrive within timeout, while resetting
+// the timer on every chunk so healthy long thinking/image streams are never cut short.
+type idleTimeoutReader struct {
+	rc      io.ReadCloser
+	timeout time.Duration
+	cancel  context.CancelFunc
+}
+
+func (r *idleTimeoutReader) Read(p []byte) (int, error) {
+	if r.timeout <= 0 {
+		return r.rc.Read(p)
+	}
+	timer := time.AfterFunc(r.timeout, r.cancel)
+	n, err := r.rc.Read(p)
+	timer.Stop()
+	return n, err
+}
+
+func (r *idleTimeoutReader) Close() error {
+	return r.rc.Close()
+}
+
+// rejectWith writes a deterministic JSON error with distinct classification while
+// avoiding Sub2API shouldFailoverOn400 compatibility keywords.
+func rejectWith(w http.ResponseWriter, status int, errType, errCode, msg string) {
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(code)
-	_, _ = io.WriteString(w, `{"error":{"type":"guard_policy_error","code":"gateway_security_policy","message":"Response blocked by security policy"}}`)
+	w.WriteHeader(status)
+	payload, _ := json.Marshal(map[string]any{
+		"error": map[string]string{
+			"type":    errType,
+			"code":    errCode,
+			"message": msg,
+		},
+	})
+	_, _ = w.Write(payload)
 }
 
-func isAllowedRoute(method, path string) (readOnly bool, ok bool) {
-	if method == "POST" && postEndpoint.MatchString(path) {
-		return false, true
+func rejectPolicy(w http.ResponseWriter, status int) {
+	rejectWith(w, status, "guard_policy_error", "gateway_security_policy", "Response blocked by security policy")
+}
+
+func rejectInspection(w http.ResponseWriter, status int) {
+	rejectWith(w, status, "guard_inspection_error", "gateway_inspection_failed", "Response failed gateway inspection")
+}
+
+func rejectUpstream(w http.ResponseWriter, status int) {
+	rejectWith(w, status, "guard_upstream_error", "gateway_upstream_error", "Upstream response unavailable")
+}
+
+func rejectIsolated(w http.ResponseWriter, status int) {
+	rejectWith(w, status, "guard_channel_isolated", "gateway_channel_isolated", "Channel isolated by security policy")
+}
+
+func rejectOverloaded(w http.ResponseWriter, status int) {
+	rejectWith(w, status, "guard_overloaded", "gateway_overloaded", "Gateway capacity budget exhausted")
+}
+
+func rejectRequest(w http.ResponseWriter, status int) {
+	rejectWith(w, status, "guard_request_error", "gateway_request_rejected", "Request not allowed by gateway policy")
+}
+
+type routeKind int
+
+const (
+	routeDenied routeKind = iota
+	routeInspected
+	routePassthroughJSON
+	routeMediaPassthrough
+)
+
+func classifyRoute(method, path string) routeKind {
+	if method == "POST" && inspectedPostEndpoint.MatchString(path) {
+		return routeInspected
+	}
+	if method == "POST" && mediaPostEndpoint.MatchString(path) {
+		return routeMediaPassthrough
+	}
+	if method == "POST" && jsonPostEndpoint.MatchString(path) {
+		return routePassthroughJSON
 	}
 	if method == "GET" && getEndpoint.MatchString(path) {
-		return true, true
+		return routePassthroughJSON
 	}
-	return false, false
+	return routeDenied
 }
 
 func isAllowedListenIP(ip net.IP, allowPrivate bool) bool {
@@ -125,44 +204,73 @@ func isAllowedListenIP(ip net.IP, allowPrivate bool) bool {
 	if !allowPrivate {
 		return false
 	}
-	// Never allow unspecified (0.0.0.0 / ::) or public IPs even with -allow-private-listen.
 	if ip.IsUnspecified() || ip.IsMulticast() {
 		return false
 	}
 	return ip.IsPrivate()
 }
 
-func (g *guard) isObserveFailOpen() bool {
-	return g.observeFailOpen && g.policy.Action == inspect.ActionObserve
+func (g *guard) isObserveOnly() bool {
+	return g.policy.Action == inspect.ActionObserve
+}
+
+func (g *guard) effectiveMaxRequest() int64 {
+	if g.maxRequest > 0 {
+		return g.maxRequest
+	}
+	return defaultMaxRequestMB << 20
+}
+
+func (g *guard) sourceLabel() string {
+	if g.hostID != "" {
+		return "responseguard/" + g.hostID + "/" + g.channel
+	}
+	return "responseguard/" + g.channel
+}
+
+// abortBrokenConnection signals net/http Server to tear down the active response
+// stream without writing a clean chunked EOF trailer, preserving upstream reset
+// semantics for downstream clients.
+func abortBrokenConnection(r *http.Request) {
+	if r != nil && r.Context().Value(http.ServerContextKey) != nil {
+		panic(http.ErrAbortHandler)
+	}
 }
 
 func (g *guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Upgrade") != "" {
-		reject(w, http.StatusForbidden)
+		rejectRequest(w, http.StatusForbidden)
 		return
 	}
-	readOnly, ok := isAllowedRoute(r.Method, r.URL.Path)
-	if !ok {
-		reject(w, http.StatusForbidden)
+	kind := classifyRoute(r.Method, r.URL.Path)
+	if kind == routeDenied {
+		rejectRequest(w, http.StatusForbidden)
 		return
 	}
+	// Observe mode never creates a new isolation marker, but MUST respect an existing
+	// .isolated quarantine marker so operational state and forwarding behavior always match.
 	if g.circuit.blocked() {
 		status := g.isolatedStatus
 		if status == 0 {
 			status = http.StatusServiceUnavailable
 		}
-		reject(w, status)
+		rejectIsolated(w, status)
 		return
 	}
-	select {
-	case g.slots <- struct{}{}:
-		defer func() { <-g.slots }()
-	default:
-		reject(w, http.StatusServiceUnavailable)
-		return
+
+	if !g.isObserveOnly() && g.slots != nil {
+		select {
+		case g.slots <- struct{}{}:
+			defer func() { <-g.slots }()
+		default:
+			rejectOverloaded(w, http.StatusServiceUnavailable)
+			return
+		}
 	}
-	if r.ContentLength > 32<<20 {
-		reject(w, http.StatusRequestEntityTooLarge)
+
+	maxReq := g.effectiveMaxRequest()
+	if r.ContentLength > maxReq {
+		rejectRequest(w, http.StatusRequestEntityTooLarge)
 		return
 	}
 
@@ -172,11 +280,13 @@ func (g *guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	var body io.Reader
 	if r.Method == "POST" {
-		body = http.MaxBytesReader(w, r.Body, 32<<20)
+		body = http.MaxBytesReader(w, r.Body, maxReq)
 	}
-	req, err := http.NewRequestWithContext(r.Context(), r.Method, target.String(), body)
+	upCtx, cancelUp := context.WithCancel(r.Context())
+	defer cancelUp()
+	req, err := http.NewRequestWithContext(upCtx, r.Method, target.String(), body)
 	if err != nil {
-		reject(w, http.StatusBadRequest)
+		rejectRequest(w, http.StatusBadRequest)
 		return
 	}
 	if r.Method == "POST" {
@@ -188,8 +298,11 @@ func (g *guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	resp, err := g.client.Do(req)
 	if err != nil {
 		g.emitEvent("upstream_error", "transport")
-		reject(w, http.StatusBadGateway)
+		rejectUpstream(w, http.StatusBadGateway)
 		return
+	}
+	if g.streamIdleTimeout > 0 {
+		resp.Body = &idleTimeoutReader{rc: resp.Body, timeout: g.streamIdleTimeout, cancel: cancelUp}
 	}
 	defer resp.Body.Close()
 
@@ -198,27 +311,37 @@ func (g *guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if g.isObserveOnly() {
+		g.handleObserveShadow(w, r, resp, kind == routeInspected)
+		return
+	}
+
 	ce := strings.TrimSpace(resp.Header.Get("Content-Encoding"))
 	if ce != "" && !strings.EqualFold(ce, "identity") {
 		g.emitEvent("inspection_failed", "encoding")
-		reject(w, http.StatusBadGateway)
+		rejectInspection(w, http.StatusBadGateway)
 		return
 	}
 
 	mt, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
 	if err != nil {
 		g.emitEvent("inspection_failed", "media_type")
-		reject(w, http.StatusBadGateway)
+		rejectInspection(w, http.StatusBadGateway)
 		return
 	}
 
-	if readOnly {
+	if kind == routePassthroughJSON {
 		if mt != "application/json" {
 			g.emitEvent("inspection_failed", "media_type")
-			reject(w, http.StatusBadGateway)
+			rejectInspection(w, http.StatusBadGateway)
 			return
 		}
-		g.handleReadOnlyJSON(w, resp)
+		g.handlePassthroughJSON(w, resp)
+		return
+	}
+
+	if kind == routeMediaPassthrough {
+		g.handleMediaPassthrough(w, r, resp, mt)
 		return
 	}
 
@@ -233,17 +356,135 @@ func (g *guard) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	default:
 		g.emitEvent("inspection_failed", "media_type")
-		reject(w, http.StatusBadGateway)
+		rejectInspection(w, http.StatusBadGateway)
 	}
 }
 
-// forwardUpstreamError preserves structured JSON error payloads (e.g. context_length_exceeded)
-// so Sub2API and Coding Agents can perform automatic compaction and recovery without losing
-// error semantics, while still bounding size and replacing non-JSON/HTML errors safely.
+// handleMediaPassthrough supports both JSON and streaming SSE responses on image
+// generation/edit endpoints without running shell-tool inspection on base64 pixels.
+func (g *guard) handleMediaPassthrough(w http.ResponseWriter, r *http.Request, resp *http.Response, mt string) {
+	switch mt {
+	case "application/json":
+		g.handlePassthroughJSON(w, resp)
+	case "text/event-stream":
+		copySafeResponseHeaders(w.Header(), resp.Header)
+		w.WriteHeader(resp.StatusCode)
+		flusher, _ := w.(http.Flusher)
+		buf := make([]byte, 32<<10)
+		for {
+			n, rerr := resp.Body.Read(buf)
+			if n > 0 {
+				if _, werr := w.Write(buf[:n]); werr != nil {
+					return
+				}
+				if flusher != nil {
+					flusher.Flush()
+				}
+			}
+			if rerr == io.EOF {
+				return
+			}
+			if rerr != nil {
+				g.emitEvent("upstream_error", "media_stream_read")
+				abortBrokenConnection(r)
+				return
+			}
+		}
+	default:
+		g.emitEvent("inspection_failed", "media_type")
+		rejectInspection(w, http.StatusBadGateway)
+	}
+}
+
+// handleObserveShadow streams the upstream response directly to the downstream client
+// without changing status, headers, or TTFT, while teeing a bounded plaintext sample
+// for shadow policy evaluation and incomplete-coverage telemetry. On upstream read
+// error mid-body, it aborts the client connection so truncated payloads are never
+// disguised as clean HTTP 200 completions.
+func (g *guard) handleObserveShadow(w http.ResponseWriter, r *http.Request, resp *http.Response, shouldInspect bool) {
+	copySafeResponseHeaders(w.Header(), resp.Header)
+	if ce := resp.Header.Get("Content-Encoding"); ce != "" {
+		w.Header().Set("Content-Encoding", ce)
+	}
+	w.WriteHeader(resp.StatusCode)
+
+	flusher, _ := w.(http.Flusher)
+	ce := strings.TrimSpace(resp.Header.Get("Content-Encoding"))
+	mt, _, merr := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	inspectable := shouldInspect &&
+		(ce == "" || strings.EqualFold(ce, "identity")) &&
+		merr == nil &&
+		(mt == "application/json" || mt == "text/event-stream")
+
+	if shouldInspect && !inspectable {
+		g.emitEvent("inspection_incomplete", "observe_uninspectable_response")
+	}
+
+	var (
+		sample         bytes.Buffer
+		reserved       int64
+		sampleOverflow bool
+	)
+	defer func() {
+		g.budget.release(reserved)
+	}()
+
+	buf := make([]byte, 32<<10)
+	for {
+		n, rerr := resp.Body.Read(buf)
+		if n > 0 {
+			chunk := buf[:n]
+			if _, werr := w.Write(chunk); werr != nil {
+				return
+			}
+			if flusher != nil {
+				flusher.Flush()
+			}
+			if inspectable && !sampleOverflow {
+				if int64(sample.Len()+n) <= maxObserveSample && g.budget.reserve(int64(n)) {
+					reserved += int64(n)
+					sample.Write(chunk)
+				} else {
+					sampleOverflow = true
+				}
+			}
+		}
+		if rerr == io.EOF {
+			break
+		}
+		if rerr != nil {
+			g.emitEvent("upstream_error", "observe_stream_read_error")
+			abortBrokenConnection(r)
+			return
+		}
+	}
+
+	if !inspectable {
+		return
+	}
+	if sampleOverflow {
+		g.emitEvent("inspection_incomplete", "observe_sample_cap")
+		return
+	}
+
+	insp, err := inspect.InspectBody(resp.Header.Get("Content-Type"), sample.Bytes())
+	if err != nil {
+		g.emitEvent("inspection_incomplete", "observe_parse_error")
+		return
+	}
+	dec := g.policy.Evaluate(insp)
+	if dec.Observed {
+		g.handleDecision(r, resp, dec, sample.Bytes())
+	}
+	if insp.HasIncompleteTools() {
+		g.emitEvent("inspection_incomplete", "observe_truncated_tool")
+	}
+}
+
 func (g *guard) forwardUpstreamError(w http.ResponseWriter, resp *http.Response) {
 	status := resp.StatusCode
 	if status < 400 || status > 599 {
-		reject(w, http.StatusBadGateway)
+		rejectUpstream(w, http.StatusBadGateway)
 		return
 	}
 	copySafeResponseHeaders(w.Header(), resp.Header)
@@ -259,15 +500,19 @@ func (g *guard) forwardUpstreamError(w http.ResponseWriter, resp *http.Response)
 			return
 		}
 	}
-	reject(w, status)
+	rejectUpstream(w, status)
 }
 
-func (g *guard) handleReadOnlyJSON(w http.ResponseWriter, resp *http.Response) {
-	data, reserved, ok := g.readAllBudgeted(resp.Body, maxReadOnlyRespBytes)
+func (g *guard) handlePassthroughJSON(w http.ResponseWriter, resp *http.Response) {
+	limit := g.effectiveMaxResponse()
+	if limit < maxPassthroughBytes {
+		limit = maxPassthroughBytes
+	}
+	data, reserved, ok := g.readAllBudgeted(resp.Body, limit)
 	defer g.budget.release(reserved)
-	if !ok {
+	if !ok || !json.Valid(data) {
 		g.emitEvent("inspection_failed", "body")
-		reject(w, http.StatusBadGateway)
+		rejectInspection(w, http.StatusBadGateway)
 		return
 	}
 	copySafeResponseHeaders(w.Header(), resp.Header)
@@ -307,20 +552,13 @@ func (g *guard) handleBuffered(w http.ResponseWriter, r *http.Request, resp *htt
 	defer g.budget.release(reserved)
 	if !ok {
 		g.emitEvent("inspection_failed", "body")
-		reject(w, http.StatusBadGateway)
+		rejectInspection(w, http.StatusBadGateway)
 		return
 	}
 	insp, err := inspect.InspectBody(resp.Header.Get("Content-Type"), data)
 	if err != nil {
 		g.emitEvent("inspection_failed", "format")
-		if g.isObserveFailOpen() {
-			g.emitEvent("inspection_incomplete", "observe_passthrough_format")
-			copySafeResponseHeaders(w.Header(), resp.Header)
-			w.WriteHeader(resp.StatusCode)
-			_, _ = w.Write(data)
-			return
-		}
-		reject(w, http.StatusBadGateway)
+		rejectInspection(w, http.StatusBadGateway)
 		return
 	}
 	dec := g.policy.Evaluate(insp)
@@ -328,19 +566,20 @@ func (g *guard) handleBuffered(w http.ResponseWriter, r *http.Request, resp *htt
 		g.handleDecision(r, resp, dec, data)
 	}
 	if !dec.Allowed {
-		reject(w, g.statusForDecision(dec))
+		if dec.Code == "inspection_incomplete" {
+			rejectInspection(w, g.statusForDecision(dec))
+		} else {
+			rejectPolicy(w, g.statusForDecision(dec))
+		}
 		return
 	}
-	// Enforce identical SSE tool-call completeness protection in buffer-all and tool-buffer modes.
-	if mt == "text/event-stream" && insp.HasIncompleteTools() {
+	if insp.HasIncompleteTools() {
 		g.emitEvent("inspection_failed", "truncated_tool")
-		if !g.isObserveFailOpen() {
-			reject(w, http.StatusBadGateway)
-			return
-		}
+		rejectInspection(w, http.StatusBadGateway)
+		return
 	}
 	if g.circuit.blocked() {
-		reject(w, http.StatusServiceUnavailable)
+		rejectIsolated(w, http.StatusServiceUnavailable)
 		return
 	}
 	copySafeResponseHeaders(w.Header(), resp.Header)
@@ -404,13 +643,21 @@ func (g *guard) handleToolBufferedSSE(w http.ResponseWriter, r *http.Request, re
 		headersSent = true
 	}
 
-	abortStream := func(status int) {
+	abortStream := func(status int, errType, errCode, msg string) {
 		releasePending()
 		if !headersSent {
-			reject(w, status)
+			rejectWith(w, status, errType, errCode, msg)
 			return
 		}
-		_, _ = io.WriteString(w, "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"guard_policy_error\",\"code\":\"gateway_security_policy\",\"message\":\"Response interrupted by security policy\"}}\n\n")
+		payload, _ := json.Marshal(map[string]any{
+			"type": "error",
+			"error": map[string]string{
+				"type":    errType,
+				"code":    errCode,
+				"message": msg,
+			},
+		})
+		_, _ = io.WriteString(w, "event: error\ndata: "+string(payload)+"\n\n")
 		if flusher != nil {
 			flusher.Flush()
 		}
@@ -442,18 +689,20 @@ func (g *guard) handleToolBufferedSSE(w http.ResponseWriter, r *http.Request, re
 			g.handleDecision(r, resp, dec, evidence)
 		}
 		if !dec.Allowed {
-			abortStream(g.statusForDecision(dec))
+			if dec.Code == "inspection_incomplete" {
+				abortStream(g.statusForDecision(dec), "guard_inspection_error", "gateway_inspection_failed", "Response inspection coverage exceeded budget")
+			} else {
+				abortStream(g.statusForDecision(dec), "guard_policy_error", "gateway_security_policy", "Response interrupted by security policy")
+			}
 			return false
 		}
 		if requireComplete && insp.HasIncompleteTools() {
 			g.emitEvent("inspection_failed", "truncated_tool")
-			if !g.isObserveFailOpen() {
-				abortStream(http.StatusBadGateway)
-				return false
-			}
+			abortStream(http.StatusBadGateway, "guard_inspection_error", "gateway_inspection_failed", "Incomplete tool call truncated before completion")
+			return false
 		}
 		if g.circuit.blocked() {
-			abortStream(http.StatusServiceUnavailable)
+			abortStream(http.StatusServiceUnavailable, "guard_channel_isolated", "gateway_channel_isolated", "Channel isolated by security policy")
 			return false
 		}
 		if !flushPending() {
@@ -465,24 +714,49 @@ func (g *guard) handleToolBufferedSSE(w http.ResponseWriter, r *http.Request, re
 	}
 
 	var (
-		rawEvent          bytes.Buffer
-		dataPayload       bytes.Buffer
-		eventReserved     int64
-		firstLine         = true
+		rawEvent      bytes.Buffer
+		dataPayload   bytes.Buffer
+		eventReserved int64
+		firstLine     = true
 	)
 	resetEvent := func() {
 		rawEvent.Reset()
+		if rawEvent.Cap() > maxSSEEventBytes {
+			rawEvent = bytes.Buffer{}
+			dataPayload = bytes.Buffer{}
+		}
 		dataPayload.Reset()
 		releaseDelta(eventReserved)
 		eventReserved = 0
 	}
 
+	// Only Responses image events can exceed the normal frame cap. Inspect
+	// the complete event before forwarding, including any accompanying tools.
+	eventLimit := int64(maxSSEEventBytes)
+	if r.URL.Path == "/v1/responses" {
+		eventLimit = limit
+	}
+	rejectSize := func() {
+		resetEvent()
+		g.emitEvent("inspection_failed", "event_size")
+		abortStream(http.StatusBadGateway, "guard_inspection_error", "gateway_inspection_failed", "SSE event exceeded gateway limit")
+	}
 	for {
-		line, err := readSSELine(reader, maxSSEEventBytes)
+		line, err := readSSELine(reader, eventLimit-int64(rawEvent.Len()), reserveDelta)
+		eventReserved += int64(len(line))
+		if err == io.ErrShortBuffer {
+			rejectSize()
+			return
+		}
+		if err == errSSEBudget {
+			resetEvent()
+			abortStream(http.StatusServiceUnavailable, "guard_overloaded", "gateway_overloaded", "Gateway memory budget exhausted")
+			return
+		}
 		if err != nil && err != io.EOF {
 			resetEvent()
 			g.emitEvent("inspection_failed", "stream")
-			abortStream(http.StatusBadGateway)
+			abortStream(http.StatusBadGateway, "guard_upstream_error", "gateway_upstream_error", "Upstream stream read failed")
 			return
 		}
 		if len(line) > 0 {
@@ -490,7 +764,7 @@ func (g *guard) handleToolBufferedSSE(w http.ResponseWriter, r *http.Request, re
 			if totalBytes > limit {
 				resetEvent()
 				g.emitEvent("inspection_failed", "body")
-				abortStream(http.StatusBadGateway)
+				abortStream(http.StatusBadGateway, "guard_inspection_error", "gateway_inspection_failed", "Response exceeded gateway inspection size limit")
 				return
 			}
 			if forensicsRaw.Len() < maxForensicsCapture {
@@ -501,7 +775,7 @@ func (g *guard) handleToolBufferedSSE(w http.ResponseWriter, r *http.Request, re
 				}
 				if !reserveDelta(int64(add)) {
 					resetEvent()
-					abortStream(http.StatusServiceUnavailable)
+					abortStream(http.StatusServiceUnavailable, "guard_overloaded", "gateway_overloaded", "Gateway memory budget exhausted")
 					return
 				}
 				forensicsRaw.Write(line[:add])
@@ -510,25 +784,17 @@ func (g *guard) handleToolBufferedSSE(w http.ResponseWriter, r *http.Request, re
 				line = bytes.TrimPrefix(line, []byte{0xef, 0xbb, 0xbf})
 				firstLine = false
 			}
-			if !reserveDelta(int64(len(line))) {
-				resetEvent()
-				abortStream(http.StatusServiceUnavailable)
-				return
-			}
-			eventReserved += int64(len(line))
 			rawEvent.Write(line)
-			if rawEvent.Len() > maxSSEEventBytes {
-				resetEvent()
-				g.emitEvent("inspection_failed", "event_size")
-				abortStream(http.StatusBadGateway)
-				return
-			}
 
 			trimmed := bytes.TrimRight(line, "\r\n")
 			if len(trimmed) == 0 {
-				// Blank line terminates one SSE event.
+				done := bytes.Equal(bytes.TrimSpace(dataPayload.Bytes()), []byte("[DONE]"))
+				if rawEvent.Len() > maxSSEEventBytes && (dataPayload.Len() == 0 || done) {
+					rejectSize()
+					return
+				}
 				if dataPayload.Len() > 0 {
-					if bytes.Equal(bytes.TrimSpace(dataPayload.Bytes()), []byte("[DONE]")) {
+					if done {
 						if buffering {
 							if !evaluateBuffered(true) {
 								resetEvent()
@@ -538,7 +804,7 @@ func (g *guard) handleToolBufferedSSE(w http.ResponseWriter, r *http.Request, re
 						if !seenValidEvent {
 							resetEvent()
 							g.emitEvent("inspection_failed", "format")
-							abortStream(http.StatusBadGateway)
+							abortStream(http.StatusBadGateway, "guard_inspection_error", "gateway_inspection_failed", "Empty or malformed SSE response")
 							return
 						}
 						sendHeaders()
@@ -549,19 +815,13 @@ func (g *guard) handleToolBufferedSSE(w http.ResponseWriter, r *http.Request, re
 					} else {
 						evInfo, parseErr := insp.ParseEvent(dataPayload.Bytes())
 						if parseErr != nil {
-							g.emitEvent("inspection_failed", "format")
-							if g.isObserveFailOpen() && !buffering {
-								g.emitEvent("inspection_incomplete", "observe_passthrough_sse")
-								sendHeaders()
-								_, _ = w.Write(rawEvent.Bytes())
-								if flusher != nil {
-									flusher.Flush()
-								}
-								resetEvent()
-								continue
-							}
 							resetEvent()
-							abortStream(http.StatusBadGateway)
+							g.emitEvent("inspection_failed", "format")
+							abortStream(http.StatusBadGateway, "guard_inspection_error", "gateway_inspection_failed", "Malformed SSE JSON payload")
+							return
+						}
+						if rawEvent.Len() > maxSSEEventBytes && !evInfo.HasImage {
+							rejectSize()
 							return
 						}
 						seenValidEvent = true
@@ -572,10 +832,9 @@ func (g *guard) handleToolBufferedSSE(w http.ResponseWriter, r *http.Request, re
 							}
 							if !dec.Allowed {
 								resetEvent()
-								abortStream(g.statusForDecision(dec))
+								abortStream(g.statusForDecision(dec), "guard_policy_error", "gateway_security_policy", "Response interrupted by security policy")
 								return
 							}
-							// Discard any incomplete tool call events; forward the terminal failure event cleanly.
 							releasePending()
 							buffering = false
 							insp = inspect.NewInspection()
@@ -588,7 +847,7 @@ func (g *guard) handleToolBufferedSSE(w http.ResponseWriter, r *http.Request, re
 							buffering = true
 							if !reserveDelta(int64(rawEvent.Len())) {
 								resetEvent()
-								abortStream(http.StatusServiceUnavailable)
+								abortStream(http.StatusServiceUnavailable, "guard_overloaded", "gateway_overloaded", "Gateway memory budget exhausted")
 								return
 							}
 							pendingRaw.Write(rawEvent.Bytes())
@@ -601,7 +860,7 @@ func (g *guard) handleToolBufferedSSE(w http.ResponseWriter, r *http.Request, re
 						} else {
 							if g.circuit.blocked() {
 								resetEvent()
-								abortStream(http.StatusServiceUnavailable)
+								abortStream(http.StatusServiceUnavailable, "guard_channel_isolated", "gateway_channel_isolated", "Channel isolated by security policy")
 								return
 							}
 							sendHeaders()
@@ -615,11 +874,10 @@ func (g *guard) handleToolBufferedSSE(w http.ResponseWriter, r *http.Request, re
 						}
 					}
 				} else if rawEvent.Len() > 0 {
-					// Comment/keepalive frame without data payload.
 					if buffering {
 						if !reserveDelta(int64(rawEvent.Len())) {
 							resetEvent()
-							abortStream(http.StatusServiceUnavailable)
+							abortStream(http.StatusServiceUnavailable, "guard_overloaded", "gateway_overloaded", "Gateway memory budget exhausted")
 							return
 						}
 						pendingRaw.Write(rawEvent.Bytes())
@@ -637,7 +895,7 @@ func (g *guard) handleToolBufferedSSE(w http.ResponseWriter, r *http.Request, re
 					v := bytes.TrimPrefix(val, []byte(" "))
 					if !reserveDelta(int64(len(v) + 1)) {
 						resetEvent()
-						abortStream(http.StatusServiceUnavailable)
+						abortStream(http.StatusServiceUnavailable, "guard_overloaded", "gateway_overloaded", "Gateway memory budget exhausted")
 						return
 					}
 					eventReserved += int64(len(v) + 1)
@@ -657,12 +915,11 @@ func (g *guard) handleToolBufferedSSE(w http.ResponseWriter, r *http.Request, re
 				}
 				resetEvent()
 				g.emitEvent("inspection_failed", "format")
-				abortStream(http.StatusBadGateway)
+				abortStream(http.StatusBadGateway, "guard_inspection_error", "gateway_inspection_failed", "Truncated SSE frame at EOF")
 				return
 			}
 			resetEvent()
 			if buffering {
-				// Never flush incomplete/truncated tool calls on abrupt EOF.
 				if !evaluateBuffered(true) {
 					return
 				}
@@ -672,30 +929,46 @@ func (g *guard) handleToolBufferedSSE(w http.ResponseWriter, r *http.Request, re
 	}
 }
 
-func readSSELine(r *bufio.Reader, maxLen int) ([]byte, error) {
+var errSSEBudget = errors.New("SSE memory budget exhausted")
+
+func readSSELine(r *bufio.Reader, maxLen int64, reserve func(int64) bool) ([]byte, error) {
 	var out []byte
 	for {
-		b, err := r.ReadByte()
-		if err != nil {
+		if _, err := r.Peek(1); err != nil {
 			if len(out) > 0 && err == io.EOF {
 				return out, nil
 			}
 			return out, err
 		}
-		out = append(out, b)
-		if len(out) > maxLen {
+		chunk, _ := r.Peek(r.Buffered())
+		end := bytes.IndexAny(chunk, "\r\n")
+		if end >= 0 {
+			chunk = chunk[:end+1]
+		}
+		if int64(len(out)+len(chunk)) > maxLen {
 			return out, io.ErrShortBuffer
 		}
-		if b == '\n' {
-			return out, nil
+		if !reserve(int64(len(chunk))) {
+			return out, errSSEBudget
 		}
-		if b == '\r' {
-			if next, perr := r.Peek(1); perr == nil && len(next) == 1 && next[0] == '\n' {
-				nb, _ := r.ReadByte()
-				out = append(out, nb)
+		out = append(out, chunk...)
+		r.Discard(len(chunk))
+		if end < 0 {
+			continue
+		}
+		if out[len(out)-1] == '\r' {
+			if next, err := r.Peek(1); err == nil && next[0] == '\n' {
+				if int64(len(out)) == maxLen {
+					return out, io.ErrShortBuffer
+				}
+				if !reserve(1) {
+					return out, errSSEBudget
+				}
+				r.Discard(1)
+				out = append(out, '\n')
 			}
-			return out, nil
 		}
+		return out, nil
 	}
 }
 
@@ -720,7 +993,7 @@ func (g *guard) handleDecision(r *http.Request, resp *http.Response, dec inspect
 		}
 		_, err := g.forensics.Write(forensics.Record{
 			EventID:           eventID,
-			Source:            "responseguard/" + g.channel,
+			Source:            g.sourceLabel(),
 			Channel:           g.channel,
 			UpstreamHost:      g.upstream.Hostname(),
 			RequestPath:       r.URL.Path,
@@ -830,6 +1103,25 @@ func copySafeResponseHeaders(dst, src http.Header) {
 	}
 }
 
+func serveWithGracefulShutdown(ctx context.Context, srv *http.Server, ln net.Listener, drainTimeout time.Duration) error {
+	if drainTimeout <= 0 {
+		drainTimeout = 30 * time.Second
+	}
+	shutdownDone := make(chan error, 1)
+	go func() {
+		<-ctx.Done()
+		shutCtx, cancel := context.WithTimeout(context.Background(), drainTimeout)
+		defer cancel()
+		shutdownDone <- srv.Shutdown(shutCtx)
+	}()
+
+	err := srv.Serve(ln)
+	if err == http.ErrServerClosed {
+		return <-shutdownDone
+	}
+	return err
+}
+
 func loadLines(path string, minLen, maxLen, maxLines int) ([]string, error) {
 	if path == "" {
 		return nil, nil
@@ -852,15 +1144,38 @@ func loadLines(path string, minLen, maxLen, maxLines int) ([]string, error) {
 	return items, nil
 }
 
+func sanitizeHostID(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		if h, err := os.Hostname(); err == nil {
+			raw = h
+		}
+	}
+	var b strings.Builder
+	for _, r := range raw {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.' {
+			b.WriteRune(r)
+		}
+	}
+	out := b.String()
+	if len(out) > 64 {
+		out = out[:64]
+	}
+	if out == "" {
+		return "unknown-host"
+	}
+	return out
+}
+
 func main() {
 	listen := flag.String("listen", "127.0.0.1:9701", "loopback address (or private RFC1918 IP with -allow-private-listen)")
 	allowPrivateListen := flag.Bool("allow-private-listen", false, "allow binding to an explicit RFC1918 private IP (e.g. Docker bridge); still rejects 0.0.0.0 and public IPs")
 	upstream := flag.String("upstream", "", "fixed HTTPS base URL without /v1")
 	channel := flag.String("channel", "", "unique channel label")
+	hostFlag := flag.String("host", "", "unique VPS/host identifier for multi-host event/heartbeat attribution (defaults to OS hostname)")
 	state := flag.String("state", "/var/lib/responseguard", "private persistent state directory")
 	mode := flag.String("mode", "heuristic", "strict, indicators, or heuristic")
-	action := flag.String("action", inspect.ActionObserve, "observe (alert-only, default), block-high, or block-all")
-	observeFailOpen := flag.Bool("observe-fail-open", false, "only valid with -action observe: pass through parse/truncation anomalies while alerting")
+	action := flag.String("action", inspect.ActionObserve, "observe (non-intrusive shadow mode, default), block-high, or block-all")
 	autoIsolate := flag.String("auto-isolate", inspect.IsolateNone, "none (default), confirmed (only -rules IOCs isolate), or all")
 	streamMode := flag.String("stream-mode", "tool-buffer", "tool-buffer (preserve TTFT) or buffer-all")
 	rules := flag.String("rules", "", "file of known high-risk indicators, one per line")
@@ -873,10 +1188,14 @@ func main() {
 	tripWindow := flag.Duration("trip-window", 5*time.Minute, "sliding window for circuit breaker hits")
 	blockStatus := flag.Int("block-status", http.StatusBadRequest, "HTTP status for security blocks (400 preserves deterministic client error in Sub2API; 422/451/403/502/503 allowed)")
 	isolatedStatus := flag.Int("isolated-status", http.StatusServiceUnavailable, "HTTP status when channel is isolated (503/400/422/451)")
-	concurrency := flag.Int("concurrency", defaultConcurrency, "max concurrent in-flight requests per instance (1-512)")
-	maxRespMB := flag.Int("max-response-mb", defaultMaxResponseMB, "max inspected response size in MiB (1-64)")
-	maxMemMB := flag.Int("max-memory-mb", defaultMaxMemoryMB, "global buffered memory budget and Go GOMEMLIMIT in MiB (16-2048)")
-	upstreamTimeout := flag.Duration("upstream-timeout", 10*time.Minute, "overall upstream request timeout")
+	concurrency := flag.Int("concurrency", defaultConcurrency, "max concurrent in-flight requests per instance in enforcing mode (1-512)")
+	maxReqMB := flag.Int("max-request-mb", defaultMaxRequestMB, "max forwarded request body size in MiB (1-512, default 256 to match Sub2API)")
+	maxRespMB := flag.Int("max-response-mb", defaultMaxResponseMB, "max inspected response size in MiB (1-128)")
+	maxMemMB := flag.Int("max-memory-mb", defaultMaxMemoryMB, "global buffered memory budget and Go GOMEMLIMIT in MiB (16-2048); pair with systemd MemoryMax for hard OS cap")
+	responseHeaderTimeout := flag.Duration("response-header-timeout", defaultRespHeaderTimeout, "max wait for upstream HTTP response headers (default 600s to match Sub2API)")
+	streamIdleTimeout := flag.Duration("stream-idle-timeout", defaultStreamIdleTimeout, "max idle gap between upstream body chunks (default 900s to match Sub2API image streams; 0 disables)")
+	upstreamTimeout := flag.Duration("upstream-timeout", 0, "optional overall upstream request hard timeout (default 0: rely on response-header-timeout + stream-idle-timeout so long healthy streams are not cut off)")
+	shutdownTimeout := flag.Duration("shutdown-timeout", 30*time.Second, "max drain duration for in-flight requests on SIGINT/SIGTERM")
 	heartbeatInterval := flag.Duration("heartbeat-interval", time.Minute, "heartbeat emission interval")
 	flag.Parse()
 
@@ -897,9 +1216,6 @@ func main() {
 	if *action != inspect.ActionObserve && *action != inspect.ActionBlockHigh && *action != inspect.ActionBlockAll {
 		log.Fatal("invalid action: use observe, block-high, or block-all")
 	}
-	if *observeFailOpen && *action != inspect.ActionObserve {
-		log.Fatal("-observe-fail-open may only be used with -action observe")
-	}
 	if *autoIsolate != inspect.IsolateNone && *autoIsolate != inspect.IsolateConfirmed && *autoIsolate != inspect.IsolateAll {
 		log.Fatal("invalid auto-isolate: use none, confirmed, or all")
 	}
@@ -919,8 +1235,11 @@ func main() {
 	if *concurrency < 1 || *concurrency > maxConcurrency {
 		log.Fatal("invalid concurrency: require 1-512")
 	}
+	if *maxReqMB < 1 || *maxReqMB > maxAllowedRequestMB {
+		log.Fatal("invalid max-request-mb: require 1-512")
+	}
 	if *maxRespMB < 1 || *maxRespMB > maxAllowedResponseMB {
-		log.Fatal("invalid max-response-mb: require 1-64")
+		log.Fatal("invalid max-response-mb: require 1-128")
 	}
 	if *maxMemMB < 16 || *maxMemMB > 2048 {
 		log.Fatal("invalid max-memory-mb: require 16-2048")
@@ -929,7 +1248,6 @@ func main() {
 		log.Fatal("invalid trip-hits: require 1-100")
 	}
 
-	// Enforce process-wide Go soft memory limit alongside the explicit buffer budget.
 	debug.SetMemoryLimit(int64(*maxMemMB) << 20)
 
 	indicators, err := loadLines(*rules, 8, 512, 512)
@@ -963,12 +1281,13 @@ func main() {
 		log.Fatal(err)
 	}
 
-	report := events.New("responseguard/" + *channel)
+	hostID := sanitizeHostID(*hostFlag)
+	report := events.New("responseguard/" + hostID + "/" + *channel)
 	transport := &http.Transport{
 		Proxy:                 http.ProxyFromEnvironment,
 		DialContext:           (&net.Dialer{Timeout: 15 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
 		TLSHandshakeTimeout:   15 * time.Second,
-		ResponseHeaderTimeout: 3 * time.Minute,
+		ResponseHeaderTimeout: *responseHeaderTimeout,
 		IdleConnTimeout:       90 * time.Second,
 		MaxIdleConnsPerHost:   *concurrency,
 	}
@@ -981,20 +1300,22 @@ func main() {
 	}
 
 	g := &guard{
-		channel:         *channel,
-		upstream:        u,
-		client:          client,
-		policy:          inspect.Policy{Mode: *mode, Action: *action, AutoIsolate: *autoIsolate, Indicators: indicators, AllowDomains: allowDomains},
-		streamMode:      *streamMode,
-		observeFailOpen: *observeFailOpen,
-		blockStatus:     *blockStatus,
-		isolatedStatus:  *isolatedStatus,
-		maxResponse:     int64(*maxRespMB) << 20,
-		budget:          newMemBudget(int64(*maxMemMB) << 20),
-		circuit:         b,
-		emit:            report.EmitID,
-		forensics:       fw,
-		slots:           make(chan struct{}, *concurrency),
+		hostID:            hostID,
+		channel:           *channel,
+		upstream:          u,
+		client:            client,
+		policy:            inspect.Policy{Mode: *mode, Action: *action, AutoIsolate: *autoIsolate, Indicators: indicators, AllowDomains: allowDomains},
+		streamMode:        *streamMode,
+		blockStatus:       *blockStatus,
+		isolatedStatus:    *isolatedStatus,
+		streamIdleTimeout: *streamIdleTimeout,
+		maxRequest:        int64(*maxReqMB) << 20,
+		maxResponse:       int64(*maxRespMB) << 20,
+		budget:            newMemBudget(int64(*maxMemMB) << 20),
+		circuit:           b,
+		emit:              report.EmitID,
+		forensics:         fw,
+		slots:             make(chan struct{}, *concurrency),
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
@@ -1021,9 +1342,15 @@ func main() {
 		}
 	}()
 
-	writeTimeout := *upstreamTimeout + time.Minute
+	ln, err := net.Listen("tcp", *listen)
+	if err != nil {
+		log.Fatal(err)
+	}
+	var writeTimeout time.Duration
+	if *upstreamTimeout > 0 {
+		writeTimeout = *upstreamTimeout + time.Minute
+	}
 	s := &http.Server{
-		Addr:              *listen,
 		Handler:           g,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       60 * time.Second,
@@ -1031,18 +1358,11 @@ func main() {
 		IdleTimeout:       60 * time.Second,
 	}
 
-	go func() {
-		<-ctx.Done()
-		shutCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cancel()
-		_ = s.Shutdown(shutCtx)
-	}()
-
-	if err := s.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		_ = report.Close(10 * time.Second)
-		log.Fatal(err)
+	serveErr := serveWithGracefulShutdown(ctx, s, ln, *shutdownTimeout)
+	if flushErr := report.Close(10 * time.Second); flushErr != nil {
+		log.Printf("alert flush error during shutdown: %v", flushErr)
 	}
-	if err := report.Close(10 * time.Second); err != nil {
-		log.Printf("alert flush error during shutdown: %v", err)
+	if serveErr != nil {
+		log.Fatal(serveErr)
 	}
 }

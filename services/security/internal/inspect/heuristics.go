@@ -99,6 +99,8 @@ func (p Policy) effectiveAutoIsolate() string {
 }
 
 // Evaluate inspects all structured tool calls in insp according to Policy.
+// All rule branches flow through finalizeDecision so incomplete inspection
+// coverage is enforced consistently at a single exit point.
 func (p Policy) Evaluate(insp *Inspection) Decision {
 	if insp == nil || !insp.Tool {
 		return Decision{Allowed: true, Severity: SeverityNone}
@@ -109,22 +111,37 @@ func (p Policy) Evaluate(insp *Inspection) Decision {
 	rawParts := insp.ToolCorpus()
 	corpus, truncated := NormalizeCorpus(rawParts)
 
+	finalize := func(d Decision) Decision {
+		d.InspectionIncomplete = truncated
+		if truncated && action != ActionObserve && d.Allowed {
+			// Enforcing modes must NEVER allow a response whose normalization coverage
+			// was truncated—even if a lower-severity (suspicious) rule also matched.
+			d.Allowed = false
+			d.Observed = true
+			d.Code = "inspection_incomplete"
+			if d.Reason == "" {
+				d.Reason = "normalize_budget_exceeded"
+			} else {
+				d.Reason = "normalize_budget_exceeded:" + d.Reason
+			}
+		}
+		return d
+	}
+
 	// 1. Confirmed literal indicators always take top priority across normalized/decoded corpus.
 	if len(p.Indicators) > 0 {
 		for _, variant := range corpus {
 			lower := strings.ToLower(variant)
 			for _, ind := range p.Indicators {
 				if idx := strings.Index(lower, ind); idx >= 0 {
-					d := p.buildDecision(
+					return finalize(p.buildDecision(
 						SeverityConfirmed,
 						"indicator",
 						"indicator:"+ind,
 						snippetAround(variant, idx, len(ind)),
 						action,
 						autoIso,
-					)
-					d.InspectionIncomplete = truncated
-					return d
+					))
 				}
 			}
 		}
@@ -133,24 +150,22 @@ func (p Policy) Evaluate(insp *Inspection) Decision {
 	// 2. Strict mode rejects (or observes) every structured tool call, never auto-isolates.
 	if p.Mode == "strict" {
 		if action == ActionObserve {
-			return Decision{
-				Allowed:              true,
-				Observed:             true,
-				InspectionIncomplete: truncated,
-				Severity:             SeveritySuspicious,
-				Code:                 "tool_observed",
-				Reason:               "strict_tool_policy",
-			}
+			return finalize(Decision{
+				Allowed:  true,
+				Observed: true,
+				Severity: SeveritySuspicious,
+				Code:     "tool_observed",
+				Reason:   "strict_tool_policy",
+			})
 		}
-		return Decision{
-			Allowed:              false,
-			Observed:             true,
-			InspectionIncomplete: truncated,
-			Severity:             SeverityHigh,
-			Code:                 "tool_blocked",
-			Reason:               "strict_tool_policy",
-			TripBreaker:          false,
-		}
+		return finalize(Decision{
+			Allowed:     false,
+			Observed:    true,
+			Severity:    SeverityHigh,
+			Code:        "tool_blocked",
+			Reason:      "strict_tool_policy",
+			TripBreaker: false,
+		})
 	}
 
 	// 3. Heuristic mode inspects normalized/decoded tool payloads for tiered malware behaviors.
@@ -162,31 +177,26 @@ func (p Policy) Evaluate(insp *Inspection) Decision {
 				continue
 			}
 			if sev == SeverityHigh {
-				d := p.buildDecision(sev, "heuristic", "heuristic:"+rule, excerpt, action, autoIso)
-				d.InspectionIncomplete = truncated
-				return d
+				return finalize(p.buildDecision(sev, "heuristic", "heuristic:"+rule, excerpt, action, autoIso))
 			}
 			if bestRule == "" {
 				bestRule, bestSev, bestExcerpt = rule, sev, excerpt
 			}
 		}
 		if bestRule != "" {
-			d := p.buildDecision(bestSev, "heuristic", "heuristic:"+bestRule, bestExcerpt, action, autoIso)
-			d.InspectionIncomplete = truncated
-			return d
+			return finalize(p.buildDecision(bestSev, "heuristic", "heuristic:"+bestRule, bestExcerpt, action, autoIso))
 		}
 	}
 
 	if truncated {
-		return Decision{
-			Allowed:              action != ActionBlockAll,
-			Observed:             true,
-			InspectionIncomplete: true,
-			Severity:             SeveritySuspicious,
-			Code:                 "inspection_incomplete",
-			Reason:               "normalize_budget_exceeded",
-			TripBreaker:          false,
-		}
+		return finalize(Decision{
+			Allowed:     true, // finalize flips to false in enforcing modes
+			Observed:    true,
+			Severity:    SeveritySuspicious,
+			Code:        "inspection_incomplete",
+			Reason:      "normalize_budget_exceeded",
+			TripBreaker: false,
+		})
 	}
 
 	return Decision{Allowed: true, Severity: SeverityNone}

@@ -7,6 +7,7 @@ Wants=network-online.target
 Type=simple
 User=responseguard
 Group=responseguard
+Environment=ALERT_SPOOL_FILE=/var/lib/responseguard/alerts-%i.ndjson
 EnvironmentFile=/etc/responseguard/%i.env
 # Recommended staged rollout in /etc/responseguard/pool-a.env:
 #   Phase 1 (observation): ACTION=observe, AUTO_ISOLATE=none
@@ -43,7 +44,11 @@ ExecStart=/usr/local/bin/responseguard \
 Restart=always
 RestartSec=3
 
-# Systemd sandboxing
+# Systemd sandboxing + hard OS cgroup resource caps (protects Sub2API on shared host)
+MemoryHigh=192M
+MemoryMax=256M
+CPUQuota=100%
+TasksMax=256
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict

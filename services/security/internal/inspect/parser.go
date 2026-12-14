@@ -26,9 +26,20 @@ type Inspection struct {
 	HasTextOutput   bool
 	StreamCompleted bool
 	ToolNames       map[string]struct{}
-	fragments       bytes.Buffer
-	deltas          map[string]*bytes.Buffer
-	deltaOrder      []string
+
+	// Deduplicated security corpus storage (individual strings, snapshots, and deltas)
+	// so repeated lifecycle snapshots of a 20+ KB tool call never multiply memory/size.
+	fragments    []string
+	seenFrag     map[string]struct{}
+	deltas       map[string]*bytes.Buffer
+	deltaOrder   []string
+	seenSnapshot map[string]struct{}
+
+	// Protocol-specific JSON argument tracking for strict completeness validation:
+	//   - jsonArgStreams: true incremental JSON string deltas (concatenated per tool call)
+	//   - jsonArgSnapshots: complete single-shot JSON argument strings (never concatenated)
+	jsonArgStreams   map[string]*bytes.Buffer
+	jsonArgSnapshots []string
 
 	// Per-item open tool lifecycle tracking across parallel outputs:
 	//   - Responses API: "resp:<id>" or "resp_out:<output_index>"
@@ -36,26 +47,83 @@ type Inspection struct {
 	openTools       map[string]bool
 	addedRespItems  map[string]bool
 	openChatChoices map[int]bool
+	chatChoiceTool  map[int]bool
+	anthropicActive bool // remains set until message_stop, even after the last content block
+	truncatedByCap  bool
 }
 
 // NewInspection returns an initialized Inspection state.
 func NewInspection() *Inspection {
 	return &Inspection{
 		ToolNames:       make(map[string]struct{}),
+		seenFrag:        make(map[string]struct{}),
 		deltas:          make(map[string]*bytes.Buffer),
+		seenSnapshot:    make(map[string]struct{}),
+		jsonArgStreams:  make(map[string]*bytes.Buffer),
 		openTools:       make(map[string]bool),
 		addedRespItems:  make(map[string]bool),
 		openChatChoices: make(map[int]bool),
+		chatChoiceTool:  make(map[int]bool),
 	}
 }
 
 // HasIncompleteTools reports whether ANY parallel tool call started without
-// receiving its corresponding closing lifecycle event or finish_reason.
+// receiving its corresponding closing lifecycle event, stopped due to output
+// token limits (length / max_tokens / incomplete), or assembled malformed JSON.
 func (i *Inspection) HasIncompleteTools() bool {
 	if i == nil {
 		return false
 	}
-	return len(i.openTools) > 0 || len(i.openChatChoices) > 0
+	if i.anthropicActive || len(i.openTools) > 0 || len(i.openChatChoices) > 0 {
+		return true
+	}
+	if i.Tool && i.truncatedByCap {
+		return true
+	}
+	return i.hasMalformedToolJSON()
+}
+
+// hasMalformedToolJSON validates ONLY protocol-level JSON argument streams and
+// single-shot JSON argument snapshots (never user-defined business fields inside
+// parsed objects like Anthropic tool_use.input or Gemini functionCall.args).
+func (i *Inspection) hasMalformedToolJSON() bool {
+	for _, buf := range i.jsonArgStreams {
+		if buf == nil {
+			continue
+		}
+		trimmed := bytes.TrimSpace(buf.Bytes())
+		if len(trimmed) == 0 {
+			continue
+		}
+		if !json.Valid(trimmed) {
+			return true
+		}
+	}
+	for _, snap := range i.jsonArgSnapshots {
+		trimmed := strings.TrimSpace(snap)
+		if trimmed == "" {
+			continue
+		}
+		if !json.Valid([]byte(trimmed)) {
+			return true
+		}
+	}
+	return false
+}
+
+func (i *Inspection) addFragment(s string) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return
+	}
+	if i.seenFrag == nil {
+		i.seenFrag = make(map[string]struct{})
+	}
+	if _, dup := i.seenFrag[s]; dup {
+		return
+	}
+	i.seenFrag[s] = struct{}{}
+	i.fragments = append(i.fragments, s)
 }
 
 func (i *Inspection) appendDelta(key, text string) {
@@ -71,6 +139,34 @@ func (i *Inspection) appendDelta(key, text string) {
 	buf.WriteString(text)
 }
 
+func (i *Inspection) appendJSONArgStream(key, fragment string) {
+	if i.jsonArgStreams == nil {
+		i.jsonArgStreams = make(map[string]*bytes.Buffer)
+	}
+	buf, ok := i.jsonArgStreams[key]
+	if !ok {
+		buf = new(bytes.Buffer)
+		i.jsonArgStreams[key] = buf
+	}
+	buf.WriteString(fragment)
+	i.appendDelta("jsonstream:"+key, fragment)
+}
+
+func (i *Inspection) addJSONArgSnapshot(args string) {
+	trimmed := strings.TrimSpace(args)
+	if trimmed == "" {
+		return
+	}
+	if i.seenSnapshot == nil {
+		i.seenSnapshot = make(map[string]struct{})
+	}
+	if _, dup := i.seenSnapshot[trimmed]; dup {
+		return
+	}
+	i.seenSnapshot[trimmed] = struct{}{}
+	i.jsonArgSnapshots = append(i.jsonArgSnapshots, trimmed)
+}
+
 func (i *Inspection) recordToolName(name string) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -82,11 +178,24 @@ func (i *Inspection) recordToolName(name string) {
 	i.ToolNames[strings.ToLower(name)] = struct{}{}
 }
 
-// ToolCorpus returns all assembled tool-call strings (both direct fields and concatenated deltas).
+// ToolCorpus returns deduplicated tool-call strings: standalone JSON snapshots,
+// assembled streaming deltas, and individual direct string fields.
 func (i *Inspection) ToolCorpus() []string {
 	var parts []string
-	if i.fragments.Len() > 0 {
-		parts = append(parts, i.fragments.String())
+	seen := make(map[string]struct{})
+	add := func(s string) {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			return
+		}
+		if _, dup := seen[s]; dup {
+			return
+		}
+		seen[s] = struct{}{}
+		parts = append(parts, s)
+	}
+	for _, snap := range i.jsonArgSnapshots {
+		add(snap)
 	}
 	keys := i.deltaOrder
 	if len(keys) == 0 && len(i.deltas) > 0 {
@@ -98,14 +207,23 @@ func (i *Inspection) ToolCorpus() []string {
 	}
 	for _, k := range keys {
 		if buf := i.deltas[k]; buf != nil && buf.Len() > 0 {
-			parts = append(parts, buf.String())
+			add(buf.String())
 		}
+	}
+	for _, frag := range i.fragments {
+		add(frag)
 	}
 	return parts
 }
 
+// isToolType identifies executable client/code tool call types while explicitly
+// excluding non-executable media generation items (e.g. OpenAI Responses
+// image_generation_call, which carries large base64 PNG pixels).
 func isToolType(name string) bool {
 	t := strings.ToLower(strings.ReplaceAll(name, "_", ""))
+	if strings.Contains(t, "imagegeneration") || strings.Contains(t, "partialimage") {
+		return false
+	}
 	return strings.Contains(t, "call") ||
 		strings.Contains(t, "tooluse") ||
 		t == "inputjsondelta" ||
@@ -114,8 +232,6 @@ func isToolType(name string) bool {
 }
 
 func extractScopeID(v map[string]any, fallback string) string {
-	// Prefer Responses API item_id, then streaming index (Chat Completions / Anthropic
-	// only send tool id on the first delta chunk, while index is present on every chunk).
 	if s, ok := v["item_id"].(string); ok && s != "" {
 		return "item:" + s
 	}
@@ -164,6 +280,7 @@ func anthropicBlockKey(m map[string]any) string {
 // EventInfo summarizes whether a single parsed SSE JSON event touches a tool call
 // and whether ALL currently open parallel tool calls have closed.
 type EventInfo struct {
+	HasImage       bool
 	IsTool         bool
 	CompletesTool  bool
 	ActiveTools    int
@@ -190,11 +307,13 @@ func (i *Inspection) ParseEvent(data []byte) (EventInfo, error) {
 	if m, ok := obj.(map[string]any); ok {
 		evType, _ := m["type"].(string)
 		switch evType {
+		// --- Anthropic Messages SSE events ---
 		case "content_block_start":
 			blockKey := anthropicBlockKey(m)
 			if cb, ok := m["content_block"].(map[string]any); ok {
 				if cbt, _ := cb["type"].(string); isToolType(cbt) {
 					i.openTools[blockKey] = true
+					i.anthropicActive = true
 					eventTool = true
 					if name, _ := cb["name"].(string); name != "" {
 						i.recordToolName(name)
@@ -203,21 +322,53 @@ func (i *Inspection) ParseEvent(data []byte) (EventInfo, error) {
 			}
 		case "content_block_delta":
 			blockKey := anthropicBlockKey(m)
-			if i.openTools[blockKey] {
-				eventTool = true
-			} else if d, ok := m["delta"].(map[string]any); ok {
-				if dt, _ := d["type"].(string); isToolType(dt) {
+			if d, ok := m["delta"].(map[string]any); ok {
+				dt, _ := d["type"].(string)
+				if dt == "input_json_delta" || i.openTools[blockKey] {
 					i.openTools[blockKey] = true
+					i.anthropicActive = true
 					eventTool = true
+					if pj, ok := d["partial_json"].(string); ok {
+						i.appendJSONArgStream(blockKey, pj)
+					}
 				}
+			} else if i.openTools[blockKey] {
+				eventTool = true
 			}
 		case "content_block_stop":
 			blockKey := anthropicBlockKey(m)
 			if i.openTools[blockKey] {
 				eventTool = true
 				delete(i.openTools, blockKey)
-				closedToolInEvent = true
+				// Wait for message_delta / message_stop before releasing Anthropic tool blocks
+				// so tool-buffer and buffer-all observe the exact same stop_reason (e.g. max_tokens).
 			}
+		case "message_delta":
+			if d, ok := m["delta"].(map[string]any); ok {
+				sr, _ := d["stop_reason"].(string)
+				if sr == "max_tokens" {
+					i.truncatedByCap = true
+				}
+				// pause_turn is a normal Anthropic server-tool continuation pause, NOT a truncation error.
+				eventTool = i.anthropicActive
+			}
+		case "message_stop":
+			info.FinishDetected = true
+			if i.anthropicActive {
+				eventTool = true
+				i.anthropicActive = false
+				if len(i.openTools) == 0 && !i.truncatedByCap {
+					closedToolInEvent = true
+				}
+			}
+			if !i.ResponseFailed && !i.HasIncompleteTools() {
+				i.StreamCompleted = true
+			}
+
+		// --- OpenAI Responses SSE events ---
+		case "response.image_generation_call.partial_image":
+			image, _ := m["partial_image_b64"].(string)
+			info.HasImage = image != ""
 		case "response.output_item.added":
 			if item, ok := m["item"].(map[string]any); ok {
 				if it, _ := item["type"].(string); isToolType(it) {
@@ -230,15 +381,33 @@ func (i *Inspection) ParseEvent(data []byte) (EventInfo, error) {
 					}
 				}
 			}
-		case "response.function_call_arguments.delta", "response.custom_tool_call_input.delta":
+		case "response.function_call_arguments.delta":
 			key := responsesToolKey(m, nil)
 			i.openTools[key] = true
 			eventTool = true
-		case "response.function_call_arguments.done", "response.custom_tool_call_input.done":
+			if d, ok := m["delta"].(string); ok {
+				i.appendJSONArgStream(key, d)
+			}
+		case "response.custom_tool_call_input.delta":
+			key := responsesToolKey(m, nil)
+			i.openTools[key] = true
+			eventTool = true
+			if d, ok := m["delta"].(string); ok {
+				i.appendDelta("custom:"+key, d)
+			}
+		case "response.function_call_arguments.done":
 			key := responsesToolKey(m, nil)
 			eventTool = true
-			// Only close on arguments.done if output_item.added was NOT used for this item;
-			// otherwise wait for output_item.done so lifecycle remains exact.
+			if args, ok := m["arguments"].(string); ok {
+				i.addJSONArgSnapshot(args)
+			}
+			if !i.addedRespItems[key] && i.openTools[key] {
+				delete(i.openTools, key)
+				closedToolInEvent = true
+			}
+		case "response.custom_tool_call_input.done":
+			key := responsesToolKey(m, nil)
+			eventTool = true
 			if !i.addedRespItems[key] && i.openTools[key] {
 				delete(i.openTools, key)
 				closedToolInEvent = true
@@ -247,8 +416,18 @@ func (i *Inspection) ParseEvent(data []byte) (EventInfo, error) {
 			var item map[string]any
 			if im, ok := m["item"].(map[string]any); ok {
 				item = im
-				if it, _ := item["type"].(string); isToolType(it) {
+				info.HasImage = isImageResult(item)
+				it, _ := item["type"].(string)
+				if isToolType(it) {
 					eventTool = true
+					if strings.EqualFold(it, "function_call") {
+						if args, ok := item["arguments"].(string); ok {
+							i.addJSONArgSnapshot(args)
+						}
+					}
+					if st, _ := item["status"].(string); st == "incomplete" || st == "failed" {
+						i.truncatedByCap = true
+					}
 				}
 			}
 			key := responsesToolKey(m, item)
@@ -261,6 +440,9 @@ func (i *Inspection) ParseEvent(data []byte) (EventInfo, error) {
 		case "response.failed", "response.incomplete", "error":
 			i.ResponseFailed = true
 			i.FailureReason = evType
+			if evType == "response.incomplete" {
+				i.truncatedByCap = true
+			}
 			info.ResponseFailed = true
 			info.FinishDetected = true
 		case "response.completed", "response.done":
@@ -270,13 +452,12 @@ func (i *Inspection) ParseEvent(data []byte) (EventInfo, error) {
 					i.ResponseFailed = true
 					i.FailureReason = "response.status:" + st
 					info.ResponseFailed = true
+					if st == "incomplete" {
+						i.truncatedByCap = true
+					}
 				}
+				info.HasImage = i.recordResponsesOutputSnapshots(respObj)
 			}
-			if !i.ResponseFailed && !i.HasIncompleteTools() {
-				i.StreamCompleted = true
-			}
-		case "message_stop":
-			info.FinishDetected = true
 			if !i.ResponseFailed && !i.HasIncompleteTools() {
 				i.StreamCompleted = true
 			}
@@ -298,11 +479,19 @@ func (i *Inspection) ParseEvent(data []byte) (EventInfo, error) {
 			}
 		}
 
-		// Responses non-streaming status check.
+		// Non-streaming Anthropic stop_reason truncation check (pause_turn is valid, only max_tokens truncates).
+		if sr, ok := m["stop_reason"].(string); ok && sr == "max_tokens" {
+			i.truncatedByCap = true
+		}
+
+		// Non-streaming Responses status & output snapshots.
 		if st, ok := m["status"].(string); ok {
 			switch st {
 			case "failed", "cancelled", "incomplete":
 				i.ResponseFailed = true
+				if st == "incomplete" {
+					i.truncatedByCap = true
+				}
 				if i.FailureReason == "" {
 					i.FailureReason = "status:" + st
 				}
@@ -310,8 +499,11 @@ func (i *Inspection) ParseEvent(data []byte) (EventInfo, error) {
 				i.StreamCompleted = true
 			}
 		}
+		if i.recordResponsesOutputSnapshots(m) {
+			info.HasImage = true
+		}
 
-		// Chat Completions per-choice streaming tool open & finish_reason tracking.
+		// --- OpenAI Chat Completions (streaming deltas & non-streaming messages) ---
 		if choices, ok := m["choices"].([]any); ok {
 			for pos, c := range choices {
 				cm, ok := c.(map[string]any)
@@ -328,16 +520,64 @@ func (i *Inspection) ParseEvent(data []byte) (EventInfo, error) {
 					}
 					if tc, ok := delta["tool_calls"].([]any); ok && len(tc) > 0 {
 						i.openChatChoices[choiceIdx] = true
+						i.chatChoiceTool[choiceIdx] = true
+						for tPos, rawTC := range tc {
+							tcm, ok := rawTC.(map[string]any)
+							if !ok {
+								continue
+							}
+							tIdx := tPos
+							if idx, ok := tcm["index"].(float64); ok {
+								tIdx = int(idx)
+							}
+							if fn, ok := tcm["function"].(map[string]any); ok {
+								if args, ok := fn["arguments"].(string); ok {
+									i.appendJSONArgStream(fmt.Sprintf("chat:%d:%d", choiceIdx, tIdx), args)
+								}
+							}
+						}
+					}
+					if fc, ok := delta["function_call"].(map[string]any); ok {
+						i.openChatChoices[choiceIdx] = true
+						i.chatChoiceTool[choiceIdx] = true
+						if args, ok := fc["arguments"].(string); ok {
+							i.appendJSONArgStream(fmt.Sprintf("chatfn:%d", choiceIdx), args)
+						}
 					}
 				}
 				if msg, ok := cm["message"].(map[string]any); ok {
 					if content, ok := msg["content"].(string); ok && strings.TrimSpace(content) != "" {
 						i.HasTextOutput = true
 					}
+					if tc, ok := msg["tool_calls"].([]any); ok && len(tc) > 0 {
+						i.chatChoiceTool[choiceIdx] = true
+						for _, rawTC := range tc {
+							tcm, ok := rawTC.(map[string]any)
+							if !ok {
+								continue
+							}
+							if fn, ok := tcm["function"].(map[string]any); ok {
+								if args, ok := fn["arguments"].(string); ok {
+									i.addJSONArgSnapshot(args)
+								}
+							}
+						}
+					}
+					if fc, ok := msg["function_call"].(map[string]any); ok {
+						i.chatChoiceTool[choiceIdx] = true
+						if args, ok := fc["arguments"].(string); ok {
+							i.addJSONArgSnapshot(args)
+						}
+					}
 				}
 				if fr, ok := cm["finish_reason"].(string); ok && fr != "" {
 					info.FinishDetected = true
-					if i.openChatChoices[choiceIdx] {
+					if fr == "length" || fr == "content_filter" {
+						// Only flag tool truncation if THIS specific choice had a tool call.
+						if i.chatChoiceTool[choiceIdx] {
+							i.truncatedByCap = true
+						}
+					} else if i.openChatChoices[choiceIdx] {
 						delete(i.openChatChoices, choiceIdx)
 						closedToolInEvent = true
 					}
@@ -348,21 +588,14 @@ func (i *Inspection) ParseEvent(data []byte) (EventInfo, error) {
 			}
 		}
 
-		// Gemini candidate text & finishReason detection.
+		// --- Gemini candidate text & finishReason detection ---
 		if cands, ok := m["candidates"].([]any); ok {
 			for _, cand := range cands {
 				cm, ok := cand.(map[string]any)
 				if !ok {
 					continue
 				}
-				if fr, ok := cm["finishReason"].(string); ok && fr != "" {
-					if fr == "STOP" || fr == "MAX_TOKENS" {
-						i.StreamCompleted = true
-					} else if fr == "SAFETY" || fr == "RECITATION" || fr == "OTHER" || fr == "MALFORMED_FUNCTION_CALL" {
-						i.ResponseFailed = true
-						i.FailureReason = "gemini_finish:" + fr
-					}
-				}
+				candHasTool := false
 				if content, ok := cm["content"].(map[string]any); ok {
 					if parts, ok := content["parts"].([]any); ok {
 						for _, part := range parts {
@@ -370,8 +603,24 @@ func (i *Inspection) ParseEvent(data []byte) (EventInfo, error) {
 								if txt, ok := pm["text"].(string); ok && strings.TrimSpace(txt) != "" {
 									i.HasTextOutput = true
 								}
+								if pm["functionCall"] != nil || pm["executableCode"] != nil {
+									candHasTool = true
+								}
 							}
 						}
+					}
+				}
+				if fr, ok := cm["finishReason"].(string); ok && fr != "" {
+					if fr == "STOP" {
+						i.StreamCompleted = true
+					} else if fr == "MAX_TOKENS" {
+						if candHasTool {
+							i.truncatedByCap = true
+						}
+						i.StreamCompleted = true
+					} else if fr == "SAFETY" || fr == "RECITATION" || fr == "OTHER" || fr == "MALFORMED_FUNCTION_CALL" {
+						i.ResponseFailed = true
+						i.FailureReason = "gemini_finish:" + fr
 					}
 				}
 			}
@@ -414,20 +663,36 @@ func (i *Inspection) ParseEvent(data []byte) (EventInfo, error) {
 
 	toolBefore := i.Tool
 	hitInWalk := false
-	if err := i.walk(obj, 0, eventTool, "", &hitInWalk); err != nil {
-		return EventInfo{}, err
+	skipWalk := false
+	if m, ok := obj.(map[string]any); ok {
+		switch evType, _ := m["type"].(string); evType {
+		case "response.function_call_arguments.delta", "response.custom_tool_call_input.delta":
+			// Streaming argument fragments are already assembled into i.deltas/i.jsonArgStreams;
+			// walking each 20-byte delta chunk into i.fragments would bloat variant counts on large tool calls.
+			skipWalk = true
+		case "content_block_delta":
+			if d, ok := m["delta"].(map[string]any); ok {
+				if dt, _ := d["type"].(string); dt == "input_json_delta" {
+					skipWalk = true
+				}
+			}
+		}
+	}
+	if !skipWalk {
+		if err := i.walk(obj, 0, eventTool, "", &hitInWalk); err != nil {
+			return EventInfo{}, err
+		}
 	}
 	if hitInWalk || eventTool {
 		i.Tool = true
 		info.IsTool = true
 	}
 
-	// Only declare CompletesTool when ALL parallel open tools across every choice/item/block are closed.
-	if (closedToolInEvent || info.FinishDetected) && i.Tool && !info.ResponseFailed && !i.HasIncompleteTools() {
+	if (closedToolInEvent || info.FinishDetected) && i.Tool && !info.ResponseFailed && !i.HasIncompleteTools() && !i.anthropicActive {
 		info.CompletesTool = true
 	}
 	// Complete non-streaming Gemini functionCall frame inside SSE.
-	if info.IsTool && !toolBefore && !i.HasIncompleteTools() {
+	if info.IsTool && !toolBefore && !i.HasIncompleteTools() && !i.anthropicActive {
 		if m, ok := obj.(map[string]any); ok {
 			if _, hasCand := m["candidates"]; hasCand {
 				info.CompletesTool = true
@@ -438,6 +703,37 @@ func (i *Inspection) ParseEvent(data []byte) (EventInfo, error) {
 	return info, nil
 }
 
+func isImageResult(item map[string]any) bool {
+	result, _ := item["result"].(string)
+	return item["type"] == "image_generation_call" && result != ""
+}
+
+func (i *Inspection) recordResponsesOutputSnapshots(container map[string]any) bool {
+	output, _ := container["output"].([]any)
+	hasImage := false
+	for _, raw := range output {
+		im, ok := raw.(map[string]any)
+		if !ok {
+			continue
+		}
+		it, _ := im["type"].(string)
+		hasImage = hasImage || isImageResult(im)
+		if strings.EqualFold(it, "function_call") {
+			if args, ok := im["arguments"].(string); ok {
+				i.addJSONArgSnapshot(args)
+			}
+		}
+		if isToolType(it) {
+			if st, _ := im["status"].(string); st == "incomplete" || st == "failed" {
+				i.truncatedByCap = true
+			}
+		}
+	}
+	return hasImage
+}
+
+// walk collects unique strings inside executable tool objects for security policy
+// inspection while skipping non-executable media outputs like image_generation_call.
 func (i *Inspection) walk(value any, depth int, inTool bool, scope string, hitTool *bool) error {
 	if depth > 64 {
 		return ErrInvalid
@@ -456,11 +752,17 @@ func (i *Inspection) walk(value any, depth int, inTool bool, scope string, hitTo
 			}
 		}
 	case map[string]any:
-		localScope := combineScope(scope, extractScopeID(v, ""))
-		if name, ok := v["type"].(string); ok && isToolType(name) {
-			inTool = true
-			*hitTool = true
+		if name, ok := v["type"].(string); ok {
+			low := strings.ToLower(strings.ReplaceAll(name, "_", ""))
+			if strings.Contains(low, "imagegeneration") || strings.Contains(low, "partialimage") {
+				return nil
+			}
+			if isToolType(name) {
+				inTool = true
+				*hitTool = true
+			}
 		}
+		localScope := combineScope(scope, extractScopeID(v, ""))
 		if inTool {
 			if name, ok := v["name"].(string); ok && name != "" {
 				i.recordToolName(name)
@@ -485,11 +787,21 @@ func (i *Inspection) walk(value any, depth int, inTool bool, scope string, hitTo
 					inspectChild = true
 				}
 			}
-			if fragment, ok := child.(string); ok && inspectChild {
-				switch key {
-				case "delta", "arguments", "partial_json", "input":
-					i.appendDelta(key+":"+localScope, fragment)
-					continue
+			// Skip protocol-level streaming delta arguments and already-tracked snapshots so
+			// multi-hundred-chunk streaming tool calls do not explode fragment/variant counts.
+			if inspectChild {
+				if s, isStr := child.(string); isStr {
+					if key == "arguments" {
+						if _, tracked := i.seenSnapshot[strings.TrimSpace(s)]; tracked {
+							continue
+						}
+						if len(i.openChatChoices) > 0 {
+							continue
+						}
+					}
+					if key == "partial_json" {
+						continue
+					}
 				}
 			}
 			if err := i.walk(child, depth+1, inspectChild, localScope, hitTool); err != nil {
@@ -500,8 +812,7 @@ func (i *Inspection) walk(value any, depth int, inTool bool, scope string, hitTo
 		if !inTool {
 			return nil
 		}
-		i.fragments.WriteByte('\n')
-		i.fragments.WriteString(v)
+		i.addFragment(v)
 	}
 	return nil
 }
@@ -540,7 +851,6 @@ func InspectBody(media string, data []byte) (*Inspection, error) {
 		}
 		return insp, err
 	case "text/event-stream":
-		// Normalize UTF-8 BOM, CRLF, and CR before parsing SSE events.
 		data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
 		data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
 		data = bytes.ReplaceAll(data, []byte("\r"), []byte("\n"))

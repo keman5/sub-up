@@ -13,8 +13,8 @@ import (
 
 const (
 	maxDecodeDepth     = 2
-	maxDecodedVariants = 64
-	maxVariantLen      = 64 << 10
+	maxDecodedVariants = 256
+	maxVariantLen      = 512 << 10
 )
 
 var (
@@ -142,7 +142,7 @@ func extractJSONStrings(raw string) []string {
 	var out []string
 	var collect func(any, int)
 	collect = func(v any, d int) {
-		if d > 32 || len(out) >= 64 {
+		if d > 32 || len(out) >= 256 {
 			return
 		}
 		switch x := v.(type) {

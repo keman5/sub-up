@@ -30,30 +30,36 @@ type snapshot map[string]string
 // subsystemHealth tracks independent health of each hostwatch monitor so a healthy
 // heartbeat never masks a broken FIM, procwatch, baseline, or Falco subsystem.
 type subsystemHealth struct {
-	mu          sync.Mutex
-	baselineOK  bool
-	fimOK       bool
-	procEnabled bool
-	procOK      bool
-	falcoOn     bool
-	falcoOK     bool
+	mu             sync.Mutex
+	baselineOK     bool
+	fimOK          bool
+	procEnabled    bool
+	procOK         bool
+	falcoOn        bool
+	falcoServiceOK bool
+	falcoFeedOK    bool
+	falcoParseOK   bool
 }
 
 func newSubsystemHealth(procEnabled, falcoEnabled bool) *subsystemHealth {
 	return &subsystemHealth{
-		baselineOK:  true,
-		fimOK:       true,
-		procEnabled: procEnabled,
-		procOK:      true,
-		falcoOn:     falcoEnabled,
-		falcoOK:     true,
+		baselineOK:     true,
+		fimOK:          true,
+		procEnabled:    procEnabled,
+		procOK:         true,
+		falcoOn:        falcoEnabled,
+		falcoServiceOK: !falcoEnabled,
+		falcoFeedOK:    !falcoEnabled,
+		falcoParseOK:   true,
 	}
 }
 
-func (h *subsystemHealth) setBaseline(ok bool) { h.mu.Lock(); h.baselineOK = ok; h.mu.Unlock() }
-func (h *subsystemHealth) setFIM(ok bool)      { h.mu.Lock(); h.fimOK = ok; h.mu.Unlock() }
-func (h *subsystemHealth) setProc(ok bool)     { h.mu.Lock(); h.procOK = ok; h.mu.Unlock() }
-func (h *subsystemHealth) setFalco(ok bool)    { h.mu.Lock(); h.falcoOK = ok; h.mu.Unlock() }
+func (h *subsystemHealth) setBaseline(ok bool)     { h.mu.Lock(); h.baselineOK = ok; h.mu.Unlock() }
+func (h *subsystemHealth) setFIM(ok bool)          { h.mu.Lock(); h.fimOK = ok; h.mu.Unlock() }
+func (h *subsystemHealth) setProc(ok bool)         { h.mu.Lock(); h.procOK = ok; h.mu.Unlock() }
+func (h *subsystemHealth) setFalcoService(ok bool) { h.mu.Lock(); h.falcoServiceOK = ok; h.mu.Unlock() }
+func (h *subsystemHealth) setFalcoFeed(ok bool)    { h.mu.Lock(); h.falcoFeedOK = ok; h.mu.Unlock() }
+func (h *subsystemHealth) setFalcoParse(ok bool)   { h.mu.Lock(); h.falcoParseOK = ok; h.mu.Unlock() }
 
 func (h *subsystemHealth) summary() string {
 	h.mu.Lock()
@@ -68,7 +74,7 @@ func (h *subsystemHealth) summary() string {
 	if h.procEnabled && !h.procOK {
 		degraded = append(degraded, "procwatch")
 	}
-	if h.falcoOn && !h.falcoOK {
+	if h.falcoOn && (!h.falcoServiceOK || !h.falcoFeedOK || !h.falcoParseOK) {
 		degraded = append(degraded, "falco")
 	}
 	if len(degraded) == 0 {
@@ -186,14 +192,40 @@ func changes(base, prev, next snapshot, skipRemoved map[string]bool, emit func(s
 	}
 }
 
-// Read only Falco JSON records. The output field can contain full command lines.
-func readFalco(in io.Reader, emit func(string, string)) error {
+// readFalco parses Falco JSON journal lines. If Falco emits non-JSON plain text
+// (e.g. json_output disabled in falco.yaml), it marks parse health degraded and
+// emits falco_parse_failed instead of silently ignoring all alerts.
+func readFalco(in io.Reader, emit func(string, string), onParseHealth func(bool)) error {
 	s := bufio.NewScanner(in)
 	s.Buffer(make([]byte, 4096), 1<<20)
+	parseDegraded := false
 	for s.Scan() {
-		var e struct{ Priority, Rule string }
-		if json.Unmarshal(s.Bytes(), &e) != nil || e.Rule == "" {
+		raw := strings.TrimSpace(s.Text())
+		if raw == "" {
 			continue
+		}
+		var e struct {
+			Priority string `json:"priority"`
+			Rule     string `json:"rule"`
+			Time     string `json:"time"`
+		}
+		if json.Unmarshal([]byte(raw), &e) != nil || (e.Rule == "" && e.Priority == "" && e.Time == "") {
+			if onParseHealth != nil {
+				onParseHealth(false)
+			}
+			if !parseDegraded {
+				emit("falco_parse_failed", "non_json_output")
+				parseDegraded = true
+			}
+			continue
+		}
+		if e.Rule == "" || e.Priority == "" {
+			continue
+		}
+		// The previous journal reader may have ended while degraded.
+		parseDegraded = false
+		if onParseHealth != nil {
+			onParseHealth(true)
 		}
 		switch strings.ToLower(e.Priority) {
 		case "emergency", "alert", "critical", "error", "warning":
@@ -211,8 +243,8 @@ func followFalco(ctx context.Context, report *events.Reporter, health *subsystem
 		cmd := exec.CommandContext(ctx, "journalctl", "--follow", "--lines=0", "--output=cat", "--unit=falco.service")
 		pipe, err := cmd.StdoutPipe()
 		if err == nil && cmd.Start() == nil {
-			health.setFalco(true)
-			if readFalco(pipe, report.Emit) != nil {
+			health.setFalcoFeed(true)
+			if readFalco(pipe, report.Emit, health.setFalcoParse) != nil {
 				_ = cmd.Process.Kill()
 			}
 			_ = cmd.Wait()
@@ -220,7 +252,7 @@ func followFalco(ctx context.Context, report *events.Reporter, health *subsystem
 		if ctx.Err() != nil {
 			return
 		}
-		health.setFalco(false)
+		health.setFalcoFeed(false)
 		report.Emit("falco_feed_lost", "falco.service")
 		select {
 		case <-ctx.Done():
@@ -303,7 +335,7 @@ func main() {
 		for {
 			if *falco {
 				active := exec.Command("systemctl", "is-active", "--quiet", "falco.service").Run() == nil
-				health.setFalco(active)
+				health.setFalcoService(active)
 				if !active {
 					report.Emit("falco_inactive", "falco.service")
 				}

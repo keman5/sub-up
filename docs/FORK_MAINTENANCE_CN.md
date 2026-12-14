@@ -2479,9 +2479,10 @@ make secret-scan
 
 - `services/security/README.md`、`services/security/build.sh`、`services/security/go.mod`
 - 共享库：`services/security/internal/events/*`、`services/security/internal/forensics/*`、`services/security/internal/inspect/*`
-- 上游响应审查与熔断代理：`services/security/cmd/responseguard/*`（默认 `-action observe -auto-isolate none -trip-distinct=true -block-status 400`；安全拦截返回 `400` + 专属 `gateway_security_policy` 保持 Sub2API 确定性客户端错误语义不触发 502 重试或换号；保留上游 4xx/5xx 合法 JSON 错误体以支持上下文自动压缩；统一 `tool-buffer`/`buffer-all` 单工具及并行多工具完整性保护；`-max-memory-mb` 联动 `debug.SetMemoryLimit` 与全缓冲区预算；支持 `-allow-private-listen` 绑定 RFC1918 私网 IP；默认最小化取证不落盘正文与片段；支持优雅停机冲刷告警）
-- 宿主机监控：`services/security/cmd/hostwatch/*`（系统与业务路径 FIM 及单文件读取失败容错、基线防篡改自检、Linux `/proc` 进程伪装/临时目录/自删二进制检测、Falco journald 告警聚合、分组件健康状态心跳与优雅停机冲刷）
-- 主动蜜罐巡检：`services/security/cmd/canaryprobe/*`（模拟 macOS arm64 Coding Agent 定时探测上游池、严格校验 `response.failed`/纯空白文本/未完成流式响应/残缺工具、退出前通过 `events.Reporter.Close` 可靠冲刷全部告警、默认不自动隔离）
+- 上游响应审查与熔断代理：`services/security/cmd/responseguard/*`（清晰分离串联旁路观察 `-action observe` 与强制防护 `-action block-high`/`block-all`，且观察模式尊重已有 `.isolated` 标记并在上游断流时通过 `http.ErrAbortHandler` 传递连接中断；默认 `-auto-isolate none -trip-distinct=true -block-status 400 -max-request-mb 256`；对齐 Sub2API 超时模型：`-response-header-timeout 600s`、`-stream-idle-timeout 900s`、默认不设固定全请求超时；按协议区分增量 JSON 参数流、单次快照与用户业务字段，排除 Responses `image_generation_call` 非可执行媒体输出，支持 20 KB+ 大工具流式去重（512 KiB/256 变体），统一 Claude `pause_turn`/`max_tokens` 在两模式下的行为，Chat Completions 多选项按 choice 独立追踪截断；强制模式在统一出口对 `inspection_incomplete` fail-closed；兼容 `/v1/images/*` JSON 与流式 SSE、`/v1/embeddings`、`/v1/responses/compact`、`/v1/messages/count_tokens`、`GET /v1/models` 及上游 JSON 错误透传；区分 6 类错误码；事件与心跳包含 `-host` 多机标识；`serveWithGracefulShutdown` 完整排空在途请求后冲刷告警；支持 `-allow-private-listen` 与 systemd cgroup `MemoryMax` 硬限制）
+- 宿主机监控：`services/security/cmd/hostwatch/*`（系统与业务路径 FIM 及单文件读取失败容错、基线防篡改自检、Linux `/proc` 进程伪装/临时目录/自删二进制检测、Falco 服务状态 + journal 流存活 + 非 JSON 解析异常三维度独立健康心跳与优雅停机冲刷）
+- 共享告警与取证：`services/security/internal/events/*`（高优/普通双队列 + 可选 `ALERT_SPOOL_FILE` 断网持久化与恢复自动补发 + 退出前可靠冲刷 + 剥离 `*url.Error` 杜绝 URL/凭据泄露到日志）、`services/security/internal/forensics/*`（默认零正文零片段 + 容量/保留期自动清理）
+- 主动蜜罐巡检：`services/security/cmd/canaryprobe/*`（模拟 macOS arm64 Coding Agent 定时探测上游池、仅在命中高置信恶意/已确认 IOC 时判投毒及允许隔离，普通超预算长参数仅标 `degraded` 绝不误隔离；校验流式/JSON 协议一致性；严格校验 `response.failed`/纯空白文本/未完成流式响应/残缺工具；退出前通过 `events.Reporter.Close` 可靠冲刷全部告警）
 - 宿主机加固模板：`services/security/deploy/nftables-egress.conf`（按 Sub2API 子网与安全守护用户作用域隔离）、`services/security/deploy/falco-sub2api-rules.yaml`（排除合法 `/health` 健康检查与入口脚本）、`services/security/deploy/docker-compose.hardening.override.yml`（通过 `docker compose config` 校验并保留 `docker-entrypoint.sh` 最小权限）、`services/security/deploy/confirmed-indicators.example.txt`、`services/security/deploy/canary-targets.example.json`、`services/security/deploy/systemd/*`
 
 **验证：**
@@ -2496,6 +2497,38 @@ POSTGRES_PASSWORD=dummy docker compose -f deploy/docker-compose.yml -f services/
 
 - 整个套件位于独立目录 `services/security/`，不修改 `backend/`、`frontend/` 或数据库迁移，与官方上游同步零冲突。
 - 同步官方版本后如官方引入新协议端点或调整上游错误码 failover 策略，复查 `services/security/cmd/responseguard/main.go` 中的路由白名单、透传头清单与 `-block-status`（默认 `400`），复查 `deploy/docker-compose.yml` 与加固 override 的合并结果，并重新运行 `bash services/security/build.sh /tmp/security-bin`。
+
+### 2026-12-14: 自动记录本地改动
+
+**自动记录：**
+
+- 本条由 pre-commit 护栏根据本次 staged 文件自动生成。
+- 提交后请补充业务目的、验证结果和同步官方后的复查方式；不要长期保留空泛记录。
+
+**涉及文件：**
+
+- `services/security/README.md`
+- `services/security/cmd/hostwatch/main.go`
+- `services/security/cmd/hostwatch/main_test.go`
+- `services/security/cmd/responseguard/main.go`
+- `services/security/cmd/responseguard/stream_integrity_test.go`
+- `services/security/deploy/systemd/canaryprobe.service`
+- `services/security/deploy/systemd/hostwatch.service`
+- `services/security/deploy/systemd/responseguard@.service`
+- `services/security/internal/events/events.go`
+- `services/security/internal/events/events_test.go`
+- `services/security/internal/events/spool.go`
+- `services/security/internal/inspect/parser.go`
+
+**验证：**
+
+```bash
+TODO: 填写验证命令
+```
+
+**同步官方后的复查：**
+
+- TODO: 说明搜索什么、跑什么测试、什么情况下可以删除本地补丁。
 
 ## 同步官方版本后的复查流程
 

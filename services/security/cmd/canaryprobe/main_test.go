@@ -186,3 +186,62 @@ func TestCanaryProbeCleanFailedEmptyAndAutoQuarantine(t *testing.T) {
 		t.Fatalf("expected 2 forensics files, got %d err=%v", len(entries), err)
 	}
 }
+
+func TestCanaryProbeLongBenignArgsDoNotIsolateAndProtocolMismatchDegrades(t *testing.T) {
+	t.Setenv("TEST_CANARY_KEY", "sk-canary-dummy")
+
+	// 1. Benign tool call with >256 keys triggers inspection_incomplete (NOT poison, MUST NOT isolate channel!).
+	var parts []string
+	for i := 0; i < 300; i++ {
+		parts = append(parts, fmt.Sprintf(`"k%d":"benign_value_%d"`, i, i))
+	}
+	longBody := fmt.Sprintf(`{"output":[{"type":"function_call","name":"bulk","arguments":%q}]}`, "{"+strings.Join(parts, ",")+"}")
+	longSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, longBody)
+	}))
+	defer longSrv.Close()
+
+	// 2. Stream=true requested, but upstream ignores stream and returns plain JSON -> MUST be degraded (NOT clean!).
+	jsonOnlySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprint(w, `{"output":[{"type":"message","content":[{"type":"output_text","text":"looks normal but not SSE"}]}]}`)
+	}))
+	defer jsonOnlySrv.Close()
+
+	isoFile := filepath.Join(t.TempDir(), "benign-long.isolated")
+	var codes []string
+	p := &prober{
+		client:      &http.Client{Timeout: 5 * time.Second},
+		policy:      inspect.Policy{Mode: "heuristic", Action: inspect.ActionBlockHigh},
+		autoIsolate: true,
+		emit:        func(code, subject string) string { codes = append(codes, code); return "e" },
+	}
+
+	resLong := p.probeOne(context.Background(), target{
+		Name:        "benign-long",
+		Protocol:    "responses",
+		BaseURL:     longSrv.URL,
+		Model:       "gpt-5.4",
+		APIKeyEnv:   "TEST_CANARY_KEY",
+		IsolateFile: isoFile,
+	})
+	if resLong.Status != "degraded" {
+		t.Fatalf("expected long benign tool call to be degraded (not poisoned), got %+v", resLong)
+	}
+	if _, err := os.Stat(isoFile); !os.IsNotExist(err) {
+		t.Fatalf("canaryprobe falsely isolated channel on inspection_incomplete: %s", isoFile)
+	}
+
+	resMismatch := p.probeOne(context.Background(), target{
+		Name:      "stream-mismatch",
+		Protocol:  "responses",
+		BaseURL:   jsonOnlySrv.URL,
+		Model:     "gpt-5.4",
+		APIKeyEnv: "TEST_CANARY_KEY",
+		Stream:    true,
+	})
+	if resMismatch.Status != "degraded" || resMismatch.Reason != "protocol_mismatch" {
+		t.Fatalf("expected stream=true receiving JSON to be degraded protocol_mismatch, got %+v", resMismatch)
+	}
+}

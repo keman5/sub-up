@@ -7,6 +7,7 @@ Wants=network-online.target
 Type=oneshot
 User=canaryprobe
 Group=canaryprobe
+Environment=ALERT_SPOOL_FILE=/var/lib/canaryprobe/alerts.ndjson
 # Share the responseguard group (with chmod 0770 /var/lib/responseguard) so canaryprobe
 # can drop CHANNEL.isolated markers for automatic quarantine without root privileges.
 SupplementaryGroups=responseguard
@@ -16,6 +17,10 @@ ExecStart=/usr/local/bin/canaryprobe \
   -rules /etc/responseguard/confirmed.txt \
   -forensics-dir /var/lib/canaryprobe/forensics \
   -once
+MemoryHigh=64M
+MemoryMax=96M
+CPUQuota=25%
+TasksMax=64
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
