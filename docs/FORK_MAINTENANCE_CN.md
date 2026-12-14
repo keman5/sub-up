@@ -2471,6 +2471,36 @@ make secret-scan
 
 - 搜索 `Platforms`、`LookupPlatform`、`PlatformIDsWhere`、`platformCatalog`、`UpstreamProtocolRouting` 和迁移 `242_drop_platform_check_constraints.sql`；逐个平台核对创建/编辑凭据、平台切换、分组/额度列表、网关族和协议路由、模型目录与用量显示，不能仅验证工具函数存在。只有上游完整覆盖这些平台及各入口语义并通过专项和全量验证时，才能逐项删除对应本地实现。
 
+### 2026-12-14: 自动记录本地改动
+
+**自动记录：**
+
+- 本条由 pre-commit 护栏根据本次 staged 文件自动生成。
+- 提交后请补充业务目的、验证结果和同步官方后的复查方式；不要长期保留空泛记录。
+
+**涉及文件：**
+
+- `services/security/README.md`
+- `services/security/build.sh`
+- `services/security/cmd/hostwatch/main.go`
+- `services/security/cmd/hostwatch/main_test.go`
+- `services/security/cmd/responseguard/main.go`
+- `services/security/cmd/responseguard/main_test.go`
+- `services/security/cmd/responseguard/policy.go`
+- `services/security/go.mod`
+- `services/security/internal/events/events.go`
+- `services/security/internal/events/events_test.go`
+
+**验证：**
+
+```bash
+TODO: 填写验证命令
+```
+
+**同步官方后的复查：**
+
+- TODO: 说明搜索什么、跑什么测试、什么情况下可以删除本地补丁。
+
 ## 同步官方版本后的复查流程
 
 1. 记录当前 fork 状态：
