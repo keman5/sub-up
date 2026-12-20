@@ -1,0 +1,357 @@
+{
+  "duration_s": 465.09,
+  "interface": "en1",
+  "download_bytes": 2097152,
+  "upload_bytes": 524288,
+  "bandwidth_tests_serial": true,
+  "native_tyvi": true,
+  "direct_method": "SSH via nc bound to physical interface",
+  "proxy_method": "native REALITY SOCKS",
+  "proxy_download_source": "https://proof.ovh.net/files/10Mb.dat",
+  "proxy_upload_source": "https://speed.cloudflare.com/__up",
+  "old_test_stage": "/opt/tyvi-paired-benchmark-20261201-082538",
+  "servers": {
+    "51tokens": {
+      "direct": {
+        "latency_ms": {
+          "count": 31,
+          "min": 169.5,
+          "median": 175.4,
+          "mean": 187.95,
+          "p95": 245.2,
+          "max": 258.86,
+          "attempts": 31,
+          "incomplete": 0,
+          "complete_only": {
+            "count": 31,
+            "min": 169.5,
+            "median": 175.4,
+            "mean": 187.95,
+            "p95": 245.2,
+            "max": 258.86
+          }
+        },
+        "download_mbps": {
+          "count": 31,
+          "min": 7.06,
+          "median": 26.17,
+          "mean": 25.52,
+          "p95": 30.08,
+          "max": 30.1,
+          "attempts": 31,
+          "incomplete": 0,
+          "complete_only": {
+            "count": 31,
+            "min": 7.06,
+            "median": 26.17,
+            "mean": 25.52,
+            "p95": 30.08,
+            "max": 30.1
+          }
+        },
+        "upload_mbps": {
+          "count": 5,
+          "min": 2.69,
+          "median": 5.14,
+          "mean": 4.58,
+          "p95": 6.66,
+          "max": 6.66,
+          "attempts": 5,
+          "incomplete": 0,
+          "complete_only": {
+            "count": 5,
+            "min": 2.69,
+            "median": 5.14,
+            "mean": 4.58,
+            "p95": 6.66,
+            "max": 6.66
+          }
+        }
+      },
+      "proxy": {
+        "latency_ms": {
+          "count": 31,
+          "min": 735.33,
+          "median": 936.43,
+          "mean": 908.5,
+          "p95": 1037.39,
+          "max": 1125.93,
+          "attempts": 31,
+          "incomplete": 0,
+          "complete_only": {
+            "count": 31,
+            "min": 735.33,
+            "median": 936.43,
+            "mean": 908.5,
+            "p95": 1037.39,
+            "max": 1125.93
+          }
+        },
+        "download_mbps": {
+          "count": 31,
+          "min": 1.89,
+          "median": 6.33,
+          "mean": 5.86,
+          "p95": 6.74,
+          "max": 6.82,
+          "attempts": 31,
+          "incomplete": 0,
+          "complete_only": {
+            "count": 31,
+            "min": 1.89,
+            "median": 6.33,
+            "mean": 5.86,
+            "p95": 6.74,
+            "max": 6.82
+          }
+        },
+        "upload_mbps": {
+          "count": 5,
+          "min": 2.02,
+          "median": 2.26,
+          "mean": 2.21,
+          "p95": 2.31,
+          "max": 2.31,
+          "attempts": 5,
+          "incomplete": 0,
+          "complete_only": {
+            "count": 5,
+            "min": 2.02,
+            "median": 2.26,
+            "mean": 2.21,
+            "p95": 2.31,
+            "max": 2.31
+          }
+        }
+      }
+    },
+    "tyvi": {
+      "direct": {
+        "latency_ms": {
+          "count": 31,
+          "min": 224.11,
+          "median": 237.36,
+          "mean": 245.18,
+          "p95": 297.19,
+          "max": 315.95,
+          "attempts": 31,
+          "incomplete": 0,
+          "complete_only": {
+            "count": 31,
+            "min": 224.11,
+            "median": 237.36,
+            "mean": 245.18,
+            "p95": 297.19,
+            "max": 315.95
+          }
+        },
+        "download_mbps": {
+          "count": 31,
+          "min": 7.18,
+          "median": 20.58,
+          "mean": 19.52,
+          "p95": 22.96,
+          "max": 22.98,
+          "attempts": 31,
+          "incomplete": 0,
+          "complete_only": {
+            "count": 31,
+            "min": 7.18,
+            "median": 20.58,
+            "mean": 19.52,
+            "p95": 22.96,
+            "max": 22.98
+          }
+        },
+        "upload_mbps": {
+          "count": 5,
+          "min": 2.0,
+          "median": 2.54,
+          "mean": 2.69,
+          "p95": 3.47,
+          "max": 3.47,
+          "attempts": 5,
+          "incomplete": 0,
+          "complete_only": {
+            "count": 5,
+            "min": 2.0,
+            "median": 2.54,
+            "mean": 2.69,
+            "p95": 3.47,
+            "max": 3.47
+          }
+        }
+      },
+      "proxy": {
+        "latency_ms": {
+          "count": 31,
+          "min": 947.41,
+          "median": 1018.14,
+          "mean": 1020.86,
+          "p95": 1117.32,
+          "max": 1125.38,
+          "attempts": 31,
+          "incomplete": 0,
+          "complete_only": {
+            "count": 31,
+            "min": 947.41,
+            "median": 1018.14,
+            "mean": 1020.86,
+            "p95": 1117.32,
+            "max": 1125.38
+          }
+        },
+        "download_mbps": {
+          "count": 31,
+          "min": 1.71,
+          "median": 5.21,
+          "mean": 4.87,
+          "p95": 5.57,
+          "max": 5.72,
+          "attempts": 31,
+          "incomplete": 0,
+          "complete_only": {
+            "count": 31,
+            "min": 1.71,
+            "median": 5.21,
+            "mean": 4.87,
+            "p95": 5.57,
+            "max": 5.72
+          }
+        },
+        "upload_mbps": {
+          "count": 5,
+          "min": 1.13,
+          "median": 1.64,
+          "mean": 1.56,
+          "p95": 1.92,
+          "max": 1.92,
+          "attempts": 5,
+          "incomplete": 0,
+          "complete_only": {
+            "count": 5,
+            "min": 1.13,
+            "median": 1.64,
+            "mean": 1.56,
+            "p95": 1.92,
+            "max": 1.92
+          }
+        }
+      }
+    },
+    "vmi": {
+      "direct": {
+        "latency_ms": {
+          "count": 31,
+          "min": 196.88,
+          "median": 224.65,
+          "mean": 230.65,
+          "p95": 293.55,
+          "max": 294.38,
+          "attempts": 31,
+          "incomplete": 0,
+          "complete_only": {
+            "count": 31,
+            "min": 196.88,
+            "median": 224.65,
+            "mean": 230.65,
+            "p95": 293.55,
+            "max": 294.38
+          }
+        },
+        "download_mbps": {
+          "count": 31,
+          "min": 5.29,
+          "median": 22.62,
+          "mean": 21.64,
+          "p95": 25.38,
+          "max": 25.78,
+          "attempts": 31,
+          "incomplete": 0,
+          "complete_only": {
+            "count": 31,
+            "min": 5.29,
+            "median": 22.62,
+            "mean": 21.64,
+            "p95": 25.38,
+            "max": 25.78
+          }
+        },
+        "upload_mbps": {
+          "count": 5,
+          "min": 2.49,
+          "median": 3.52,
+          "mean": 3.57,
+          "p95": 4.89,
+          "max": 4.89,
+          "attempts": 5,
+          "incomplete": 0,
+          "complete_only": {
+            "count": 5,
+            "min": 2.49,
+            "median": 3.52,
+            "mean": 3.57,
+            "p95": 4.89,
+            "max": 4.89
+          }
+        }
+      },
+      "proxy": {
+        "latency_ms": {
+          "count": 31,
+          "min": 858.6,
+          "median": 968.25,
+          "mean": 1056.41,
+          "p95": 2023.74,
+          "max": 2045.98,
+          "attempts": 31,
+          "incomplete": 0,
+          "complete_only": {
+            "count": 31,
+            "min": 858.6,
+            "median": 968.25,
+            "mean": 1056.41,
+            "p95": 2023.74,
+            "max": 2045.98
+          }
+        },
+        "download_mbps": {
+          "count": 31,
+          "min": 3.02,
+          "median": 6.29,
+          "mean": 6.05,
+          "p95": 6.68,
+          "max": 6.7,
+          "attempts": 31,
+          "incomplete": 0,
+          "complete_only": {
+            "count": 31,
+            "min": 3.02,
+            "median": 6.29,
+            "mean": 6.05,
+            "p95": 6.68,
+            "max": 6.7
+          }
+        },
+        "upload_mbps": {
+          "count": 5,
+          "min": 1.78,
+          "median": 1.9,
+          "mean": 1.93,
+          "p95": 2.22,
+          "max": 2.22,
+          "attempts": 5,
+          "incomplete": 0,
+          "complete_only": {
+            "count": 5,
+            "min": 1.78,
+            "median": 1.9,
+            "mean": 1.93,
+            "p95": 2.22,
+            "max": 2.22
+          }
+        }
+      }
+    }
+  }
+}

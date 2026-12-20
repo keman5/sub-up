@@ -1,0 +1,16 @@
+{
+  "panel": "https://3x-ui.upit.top/",
+  "native_vps_ip": "38.247.128.121",
+  "native_panel_running": true,
+  "native_node_ports": [
+    31982,
+    31983
+  ],
+  "subscription_origins_correct": true,
+  "client_data_preserved": true,
+  "published_subscribers": 3,
+  "hidden_only_subscribers_preserved": 1,
+  "subscription_links_checked": 3,
+  "remaining_business_forwards_healthy": true,
+  "dns_write_performed": false
+}

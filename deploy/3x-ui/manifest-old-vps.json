@@ -1,0 +1,49 @@
+{
+  "deployment_host": "51tokens",
+  "upstream_repository": "https://github.com/MHSanaei/3x-ui",
+  "upstream_tag": "v3.12.0",
+  "upstream_commit": "0ed4e0355cf1fe94a396d60cb637745a2ded28ec",
+  "panel_version": "3.12.0",
+  "xray_version": "26.11.9",
+  "built_locally": true,
+  "target": "linux/amd64, static CGO/musl",
+  "recorded_at": "2026-11-30T05:33:06.141275+00:00",
+  "customizations": [
+    "sponsors_disabled",
+    "yaml_download_and_qr",
+    "version_comparison"
+  ],
+  "loading_fix": "included in upstream 3.12.0",
+  "version_policy": "official version only; no custom or timestamp suffix",
+  "backup_path": "/opt/3x-ui-v312-backup-20261130133137",
+  "frontend_tests": 2191,
+  "frontend_test_files": 229,
+  "backend_tests": "full suite passed",
+  "live_verification": {
+    "success": true,
+    "panel_version": "3.12.0",
+    "checks": [
+      {
+        "endpoint": "local",
+        "login": true,
+        "ads_disabled": true
+      }
+    ],
+    "yaml_download": true,
+    "proxy_count": 1,
+    "proxy_servers_match_live_config": true
+  },
+  "public_verification": {
+    "success": true,
+    "origin": "Mac public HTTPS",
+    "hostname": "51token-ui.upit.top",
+    "login": true,
+    "ads_disabled": true,
+    "yaml_download": true,
+    "proxy_count": 1,
+    "proxy_servers_match_live_config": true
+  },
+  "executable_sha256": "851e1f7d5fe2643615c6f6f25e26a5352213b709649810cdeb304e92fee20256",
+  "xray_sha256": "e87bce586acdb9136aa5b1f1d9c8db9f1ea1d145b6d86368c7f6f662f9f6a66d",
+  "historical_records_preserved": true
+}

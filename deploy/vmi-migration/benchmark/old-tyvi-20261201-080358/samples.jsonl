@@ -1,0 +1,124 @@
+{"route": "tyvi-native-ws", "kind": "https", "round": 1, "elapsed_s": 0.001, "time_utc": "2026-12-01T00:04:13.787924+00:00", "value": 971.206, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 1, "elapsed_s": 0.001, "time_utc": "2026-12-01T00:04:14.787641+00:00", "value": 1001.614, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 1, "elapsed_s": 0.001, "time_utc": "2026-12-01T00:04:14.816818+00:00", "value": 11.258504, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 1, "elapsed_s": 0.001, "time_utc": "2026-12-01T00:04:18.569026+00:00", "value": 9.372704, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-ws", "kind": "https", "round": 2, "elapsed_s": 10.001, "time_utc": "2026-12-01T00:04:23.786094+00:00", "value": 1092.387, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 2, "elapsed_s": 10.001, "time_utc": "2026-12-01T00:04:24.907021+00:00", "value": 1096.568, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 2, "elapsed_s": 10.001, "time_utc": "2026-12-01T00:04:24.909272+00:00", "value": 10.504472, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 2, "elapsed_s": 10.001, "time_utc": "2026-12-01T00:04:28.925087+00:00", "value": 10.606248, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-ws", "kind": "https", "round": 3, "elapsed_s": 20.008, "time_utc": "2026-12-01T00:04:33.793450+00:00", "value": 1155.116, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 3, "elapsed_s": 20.008, "time_utc": "2026-12-01T00:04:34.970926+00:00", "value": 1155.4450000000002, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 3, "elapsed_s": 20.008, "time_utc": "2026-12-01T00:04:34.971347+00:00", "value": 10.978792, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 3, "elapsed_s": 20.008, "time_utc": "2026-12-01T00:04:38.815385+00:00", "value": 9.497568, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-ws", "kind": "https", "round": 4, "elapsed_s": 30.007, "time_utc": "2026-12-01T00:04:43.792559+00:00", "value": 1111.663, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 4, "elapsed_s": 30.007, "time_utc": "2026-12-01T00:04:44.931830+00:00", "value": 1111.254, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 4, "elapsed_s": 30.007, "time_utc": "2026-12-01T00:04:44.932264+00:00", "value": 7.660256, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 4, "elapsed_s": 30.007, "time_utc": "2026-12-01T00:04:50.432612+00:00", "value": 10.809016, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-ws", "kind": "https", "round": 5, "elapsed_s": 40.006, "time_utc": "2026-12-01T00:04:53.791137+00:00", "value": 1075.48, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 5, "elapsed_s": 40.006, "time_utc": "2026-12-01T00:04:54.891976+00:00", "value": 1075.7250000000001, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 5, "elapsed_s": 40.006, "time_utc": "2026-12-01T00:04:54.892391+00:00", "value": 10.059624, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 5, "elapsed_s": 40.006, "time_utc": "2026-12-01T00:04:59.088313+00:00", "value": 10.504568, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-ws", "kind": "https", "round": 6, "elapsed_s": 50.002, "time_utc": "2026-12-01T00:05:03.787687+00:00", "value": 1044.903, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 6, "elapsed_s": 50.002, "time_utc": "2026-12-01T00:05:04.855861+00:00", "value": 1046.301, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 6, "elapsed_s": 50.002, "time_utc": "2026-12-01T00:05:04.856314+00:00", "value": 11.401496, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 6, "elapsed_s": 50.002, "time_utc": "2026-12-01T00:05:08.560887+00:00", "value": 8.789632, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-ws", "kind": "https", "round": 7, "elapsed_s": 60.01, "time_utc": "2026-12-01T00:05:13.795646+00:00", "value": 993.303, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 7, "elapsed_s": 60.01, "time_utc": "2026-12-01T00:05:14.816896+00:00", "value": 992.91, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 7, "elapsed_s": 60.01, "time_utc": "2026-12-01T00:05:14.817253+00:00", "value": 8.403216, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 7, "elapsed_s": 60.01, "time_utc": "2026-12-01T00:05:19.826213+00:00", "value": 11.32748, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-ws", "kind": "https", "round": 8, "elapsed_s": 70.009, "time_utc": "2026-12-01T00:05:23.779745+00:00", "value": 962.352, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 8, "elapsed_s": 70.009, "time_utc": "2026-12-01T00:05:24.767687+00:00", "value": 2299.958, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 8, "elapsed_s": 70.009, "time_utc": "2026-12-01T00:05:26.099964+00:00", "value": 10.624584, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 8, "elapsed_s": 70.009, "time_utc": "2026-12-01T00:05:30.055811+00:00", "value": 10.752464, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-ws", "kind": "https", "round": 9, "elapsed_s": 80.004, "time_utc": "2026-12-01T00:05:33.763818+00:00", "value": 977.872, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 9, "elapsed_s": 80.004, "time_utc": "2026-12-01T00:05:34.767313+00:00", "value": 1004.1119999999999, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 9, "elapsed_s": 80.004, "time_utc": "2026-12-01T00:05:34.793530+00:00", "value": 11.239792, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 9, "elapsed_s": 80.004, "time_utc": "2026-12-01T00:05:38.542166+00:00", "value": 11.13244, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-ws", "kind": "https", "round": 10, "elapsed_s": 90.008, "time_utc": "2026-12-01T00:05:43.761878+00:00", "value": 972.847, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 10, "elapsed_s": 90.008, "time_utc": "2026-12-01T00:05:44.761055+00:00", "value": 971.368, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 10, "elapsed_s": 90.008, "time_utc": "2026-12-01T00:05:44.761309+00:00", "value": 11.2576, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 10, "elapsed_s": 90.008, "time_utc": "2026-12-01T00:05:48.504014+00:00", "value": 11.340624, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-ws", "kind": "https", "round": 11, "elapsed_s": 100.004, "time_utc": "2026-12-01T00:05:53.754930+00:00", "value": 1081.262, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 11, "elapsed_s": 100.004, "time_utc": "2026-12-01T00:05:54.864554+00:00", "value": 1080.806, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 11, "elapsed_s": 100.004, "time_utc": "2026-12-01T00:05:54.864941+00:00", "value": 8.319984, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 11, "elapsed_s": 100.004, "time_utc": "2026-12-01T00:05:59.923317+00:00", "value": 12.180864, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-ws", "kind": "https", "round": 12, "elapsed_s": 110.004, "time_utc": "2026-12-01T00:06:03.753208+00:00", "value": 1065.35, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 12, "elapsed_s": 110.004, "time_utc": "2026-12-01T00:06:04.839679+00:00", "value": 1057.477, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 12, "elapsed_s": 110.004, "time_utc": "2026-12-01T00:06:04.840163+00:00", "value": 11.368336, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 12, "elapsed_s": 110.004, "time_utc": "2026-12-01T00:06:08.552828+00:00", "value": 11.341736, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-ws", "kind": "https", "round": 13, "elapsed_s": 120.006, "time_utc": "2026-12-01T00:06:13.754134+00:00", "value": 1002.3539999999999, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 13, "elapsed_s": 120.006, "time_utc": "2026-12-01T00:06:14.782666+00:00", "value": 1030.9360000000001, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 13, "elapsed_s": 120.006, "time_utc": "2026-12-01T00:06:14.811295+00:00", "value": 11.328616, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 13, "elapsed_s": 120.006, "time_utc": "2026-12-01T00:06:18.537946+00:00", "value": 10.710976, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-ws", "kind": "https", "round": 14, "elapsed_s": 130.008, "time_utc": "2026-12-01T00:06:23.755638+00:00", "value": 958.3589999999999, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 14, "elapsed_s": 130.008, "time_utc": "2026-12-01T00:06:24.741895+00:00", "value": 990.927, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 14, "elapsed_s": 130.008, "time_utc": "2026-12-01T00:06:24.773756+00:00", "value": 10.717768, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 14, "elapsed_s": 130.008, "time_utc": "2026-12-01T00:06:28.712316+00:00", "value": 9.80788, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-ws", "kind": "https", "round": 15, "elapsed_s": 140.008, "time_utc": "2026-12-01T00:06:33.755618+00:00", "value": 984.7080000000001, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 15, "elapsed_s": 140.008, "time_utc": "2026-12-01T00:06:34.769186+00:00", "value": 1025.269, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 15, "elapsed_s": 140.008, "time_utc": "2026-12-01T00:06:34.808709+00:00", "value": 10.923832, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 15, "elapsed_s": 140.008, "time_utc": "2026-12-01T00:06:38.672641+00:00", "value": 11.247256, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-ws", "kind": "https", "round": 16, "elapsed_s": 150.0, "time_utc": "2026-12-01T00:06:43.747807+00:00", "value": 987.1659999999999, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 16, "elapsed_s": 150.0, "time_utc": "2026-12-01T00:06:44.760297+00:00", "value": 996.774, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 16, "elapsed_s": 150.0, "time_utc": "2026-12-01T00:06:44.768195+00:00", "value": 10.412592, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 16, "elapsed_s": 150.0, "time_utc": "2026-12-01T00:06:48.822089+00:00", "value": 10.40688, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-ws", "kind": "https", "round": 17, "elapsed_s": 160.01, "time_utc": "2026-12-01T00:06:53.757235+00:00", "value": 1131.263, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 17, "elapsed_s": 160.01, "time_utc": "2026-12-01T00:06:54.917218+00:00", "value": 1382.2069999999999, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 17, "elapsed_s": 160.01, "time_utc": "2026-12-01T00:06:55.167198+00:00", "value": 11.01996, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 17, "elapsed_s": 160.01, "time_utc": "2026-12-01T00:06:58.999842+00:00", "value": 10.964576, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-ws", "kind": "https", "round": 18, "elapsed_s": 170.0, "time_utc": "2026-12-01T00:07:03.747752+00:00", "value": 1110.1190000000001, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 18, "elapsed_s": 170.0, "time_utc": "2026-12-01T00:07:04.879388+00:00", "value": 1110.489, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 18, "elapsed_s": 170.0, "time_utc": "2026-12-01T00:07:04.879796+00:00", "value": 11.004816, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 18, "elapsed_s": 170.0, "time_utc": "2026-12-01T00:07:08.716785+00:00", "value": 10.01204, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-ws", "kind": "https", "round": 19, "elapsed_s": 180.007, "time_utc": "2026-12-01T00:07:13.754028+00:00", "value": 1086.775, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 19, "elapsed_s": 180.007, "time_utc": "2026-12-01T00:07:14.869853+00:00", "value": 1090.355, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 19, "elapsed_s": 180.007, "time_utc": "2026-12-01T00:07:14.871494+00:00", "value": 10.07496, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 19, "elapsed_s": 180.007, "time_utc": "2026-12-01T00:07:19.059249+00:00", "value": 10.108016, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-ws", "kind": "https", "round": 20, "elapsed_s": 190.009, "time_utc": "2026-12-01T00:07:23.756564+00:00", "value": 1086.4199999999998, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 20, "elapsed_s": 190.009, "time_utc": "2026-12-01T00:07:24.871929+00:00", "value": 1141.1960000000001, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 20, "elapsed_s": 190.009, "time_utc": "2026-12-01T00:07:24.925587+00:00", "value": 11.283488, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 20, "elapsed_s": 190.009, "time_utc": "2026-12-01T00:07:28.666372+00:00", "value": 11.262072, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-ws", "kind": "https", "round": 21, "elapsed_s": 200.002, "time_utc": "2026-12-01T00:07:33.749548+00:00", "value": 986.88, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 21, "elapsed_s": 200.002, "time_utc": "2026-12-01T00:07:34.764585+00:00", "value": 994.615, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 21, "elapsed_s": 200.002, "time_utc": "2026-12-01T00:07:34.771255+00:00", "value": 10.89512, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 21, "elapsed_s": 200.002, "time_utc": "2026-12-01T00:07:38.645179+00:00", "value": 10.528256, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-ws", "kind": "https", "round": 22, "elapsed_s": 210.009, "time_utc": "2026-12-01T00:07:43.756311+00:00", "value": 961.5899999999999, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 22, "elapsed_s": 210.009, "time_utc": "2026-12-01T00:07:44.745203+00:00", "value": 972.896, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 22, "elapsed_s": 210.009, "time_utc": "2026-12-01T00:07:44.756501+00:00", "value": 11.077576, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 22, "elapsed_s": 210.009, "time_utc": "2026-12-01T00:07:48.566462+00:00", "value": 11.227672, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-ws", "kind": "https", "round": 23, "elapsed_s": 220.003, "time_utc": "2026-12-01T00:07:53.750946+00:00", "value": 1003.3989999999999, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 23, "elapsed_s": 220.003, "time_utc": "2026-12-01T00:07:54.781616+00:00", "value": 999.565, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 23, "elapsed_s": 220.003, "time_utc": "2026-12-01T00:07:54.781868+00:00", "value": 10.980824, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 23, "elapsed_s": 220.003, "time_utc": "2026-12-01T00:07:58.621323+00:00", "value": 10.981, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-ws", "kind": "https", "round": 24, "elapsed_s": 230.007, "time_utc": "2026-12-01T00:08:03.754516+00:00", "value": 1125.541, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 24, "elapsed_s": 230.007, "time_utc": "2026-12-01T00:08:04.902902+00:00", "value": 1396.1840000000002, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 24, "elapsed_s": 230.007, "time_utc": "2026-12-01T00:08:05.172290+00:00", "value": 10.031832, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 24, "elapsed_s": 230.007, "time_utc": "2026-12-01T00:08:09.375576+00:00", "value": 10.049296, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-ws", "kind": "https", "round": 25, "elapsed_s": 240.003, "time_utc": "2026-12-01T00:08:13.750730+00:00", "value": 1069.353, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 25, "elapsed_s": 240.003, "time_utc": "2026-12-01T00:08:14.849306+00:00", "value": 1075.199, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 25, "elapsed_s": 240.003, "time_utc": "2026-12-01T00:08:14.852486+00:00", "value": 8.602776, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 25, "elapsed_s": 240.003, "time_utc": "2026-12-01T00:08:19.750974+00:00", "value": 11.8994, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-ws", "kind": "https", "round": 26, "elapsed_s": 250.005, "time_utc": "2026-12-01T00:08:23.752225+00:00", "value": 1032.2089999999998, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 26, "elapsed_s": 250.005, "time_utc": "2026-12-01T00:08:24.813177+00:00", "value": 1032.414, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 26, "elapsed_s": 250.005, "time_utc": "2026-12-01T00:08:24.813613+00:00", "value": 11.771416, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 26, "elapsed_s": 250.005, "time_utc": "2026-12-01T00:08:28.402118+00:00", "value": 8.58388, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-ws", "kind": "https", "round": 27, "elapsed_s": 260.006, "time_utc": "2026-12-01T00:08:33.753621+00:00", "value": 988.933, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 27, "elapsed_s": 260.006, "time_utc": "2026-12-01T00:08:34.770687+00:00", "value": 1052.9379999999999, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 27, "elapsed_s": 260.006, "time_utc": "2026-12-01T00:08:34.834059+00:00", "value": 11.22004, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 27, "elapsed_s": 260.006, "time_utc": "2026-12-01T00:08:38.596828+00:00", "value": 11.275856, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-ws", "kind": "https", "round": 28, "elapsed_s": 270.009, "time_utc": "2026-12-01T00:08:43.756845+00:00", "value": 964.306, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 28, "elapsed_s": 270.009, "time_utc": "2026-12-01T00:08:44.745998+00:00", "value": 971.286, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 28, "elapsed_s": 270.009, "time_utc": "2026-12-01T00:08:44.754096+00:00", "value": 8.959416, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 28, "elapsed_s": 270.009, "time_utc": "2026-12-01T00:08:49.458437+00:00", "value": 9.211288, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-ws", "kind": "https", "round": 29, "elapsed_s": 280.01, "time_utc": "2026-12-01T00:08:53.757638+00:00", "value": 972.091, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 29, "elapsed_s": 280.01, "time_utc": "2026-12-01T00:08:54.759993+00:00", "value": 983.7080000000001, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 29, "elapsed_s": 280.01, "time_utc": "2026-12-01T00:08:54.769388+00:00", "value": 11.229624, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 29, "elapsed_s": 280.01, "time_utc": "2026-12-01T00:08:58.528775+00:00", "value": 11.315064, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-ws", "kind": "https", "round": 30, "elapsed_s": 290.008, "time_utc": "2026-12-01T00:09:03.755574+00:00", "value": 953.097, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 30, "elapsed_s": 290.008, "time_utc": "2026-12-01T00:09:04.732201+00:00", "value": 954.518, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 30, "elapsed_s": 290.008, "time_utc": "2026-12-01T00:09:04.732614+00:00", "value": 11.262776, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 30, "elapsed_s": 290.008, "time_utc": "2026-12-01T00:09:08.482992+00:00", "value": 8.519816, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-ws", "kind": "https", "round": 31, "elapsed_s": 300.01, "time_utc": "2026-12-01T00:09:13.757662+00:00", "value": 1116.977, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-reality", "kind": "https", "round": 31, "elapsed_s": 300.01, "time_utc": "2026-12-01T00:09:14.902671+00:00", "value": 1117.491, "complete": true, "curl_exit": 0}
+{"route": "tyvi-native-ws", "kind": "download", "round": 31, "elapsed_s": 300.01, "time_utc": "2026-12-01T00:09:14.903103+00:00", "value": 10.86828, "bytes": 5242880, "curl_exit": 0, "complete": true}
+{"route": "tyvi-native-reality", "kind": "download", "round": 31, "elapsed_s": 300.01, "time_utc": "2026-12-01T00:09:18.787318+00:00", "value": 9.815896, "bytes": 5242880, "curl_exit": 0, "complete": true}

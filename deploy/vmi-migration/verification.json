@@ -1,0 +1,62 @@
+{
+  "checks": [
+    "SQLite integrity: /etc/x-ui/x-ui.db",
+    "SQLite integrity: /opt/giftdock/shared/dujiao/dujiao.db",
+    "SQLite integrity: /opt/giftdock/shared/data/payload.db",
+    "SQLite integrity: /opt/giftdock/shared/backups/security-20261130T081747Z/dujiao.db",
+    "SQLite integrity: /opt/giftdock/shared/backups/20261130T081735Z-e9d7e3ab-9d24a9/dujiao.db",
+    "SQLite integrity: /opt/giftdock/shared/backups/20261130T084729Z-e12883d9-70c6d4/dujiao.db",
+    "SQLite integrity: /opt/giftdock/shared/backups/security-20261130T083530Z/dujiao.db",
+    "sub2api-main: HTTP OK",
+    "sub2api-a1: HTTP OK",
+    "sub2api-3dbooks: HTTP OK",
+    "giftdock: HTTP OK",
+    "lobehub: HTTP OK",
+    "gateway: HTTP OK",
+    "rustfs: HTTP OK",
+    "api.upit.top: HTTPS origin OK",
+    "ap1.upit.top: HTTPS origin OK",
+    "api.3dbooks.top: HTTPS origin OK",
+    "a2t.upit.top: HTTPS origin OK",
+    "lobe.upit.top: HTTPS matches source HTTP 200",
+    "giftdock.date: HTTPS matches source HTTP 308",
+    "origin.giftdock.date: HTTPS matches source HTTP 403",
+    "shop.giftdock.date: HTTPS matches source HTTP 200",
+    "x-ui login HTTP OK; Xray config valid; identical deployed binary copied"
+  ],
+  "snapshot": "2026-11-30T16:00:06Z",
+  "dns_changed": false,
+  "database_counts": {
+    "sub2api": {
+      "users": 100,
+      "keys": 215,
+      "accounts": 51,
+      "orders": 0,
+      "usage": 417926,
+      "max_usage_id": 1161948
+    },
+    "sub2api_ap1": {
+      "users": 86,
+      "keys": 208,
+      "accounts": 79,
+      "orders": 0,
+      "usage": 552796,
+      "max_usage_id": 1176672
+    },
+    "sub2api_3dbooks": {
+      "users": 96,
+      "keys": 166,
+      "accounts": 48,
+      "orders": 0,
+      "usage": 73858,
+      "max_usage_id": 734075
+    },
+    "lobehub": {
+      "users": 1,
+      "messages": 2246,
+      "files": 1,
+      "topics": 6
+    }
+  },
+  "state": "verified_standby_all_business_services_stopped"
+}

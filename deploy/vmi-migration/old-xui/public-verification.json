@@ -1,0 +1,9 @@
+{
+  "panel": "https://3x-ui.upit.top/",
+  "public_tls_valid": true,
+  "panel_login": true,
+  "root_redirect_stays_on_old_domain": true,
+  "native_node_address": "38.247.128.121",
+  "standard_and_clash_subscribers_checked": 4,
+  "hidden_only_subscribers_preserved": 0
+}

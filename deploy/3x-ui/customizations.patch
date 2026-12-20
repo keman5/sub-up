@@ -1,0 +1,1069 @@
+diff --git a/.upgrade-preflight/main.go b/.upgrade-preflight/main.go
+new file mode 100644
+index 0000000..fc1b18b
+--- /dev/null
++++ b/.upgrade-preflight/main.go
+@@ -0,0 +1,42 @@
++package main
++
++import (
++	"encoding/json"
++	"fmt"
++	"log"
++	"os"
++
++	"github.com/mhsanaei/3x-ui/v3/internal/database"
++	"github.com/mhsanaei/3x-ui/v3/internal/web/service"
++)
++
++func main() {
++	if len(os.Args) < 2 || len(os.Args) > 3 {
++		log.Fatal("usage: upgrade-preflight DATABASE_COPY [XRAY_CONFIG_OUTPUT]")
++	}
++	if err := database.InitDB(os.Args[1]); err != nil {
++		log.Fatal(err)
++	}
++	if len(os.Args) == 3 {
++		var xrayService service.XrayService
++		cfg, err := xrayService.GetXrayConfig()
++		if err != nil {
++			log.Fatal(err)
++		}
++		body, err := json.MarshalIndent(cfg, "", "  ")
++		if err != nil {
++			log.Fatal(err)
++		}
++		if err := os.WriteFile(os.Args[2], body, 0o600); err != nil {
++			log.Fatal(err)
++		}
++	}
++	db, err := database.GetDB().DB()
++	if err != nil {
++		log.Fatal(err)
++	}
++	if err := db.Close(); err != nil {
++		log.Fatal(err)
++	}
++	fmt.Println("SQLite migration completed")
++}
+diff --git a/docs/public/openapi.json b/docs/public/openapi.json
+index 4877ccf..9f15b9b 100644
+--- a/docs/public/openapi.json
++++ b/docs/public/openapi.json
+@@ -6593,60 +6593,6 @@
+         }
+       }
+     },
+-    "/sponsors": {
+-      "get": {
+-        "tags": [
+-          "Authentication"
+-        ],
+-        "summary": "Public. Active paid sponsor placements read from the project sponsors.json (cached for 1h); entries outside their from/until window are dropped. Logos are proxied by the panel at /sponsors/logo/{name}. Used by the login page and panel sponsor slots.",
+-        "operationId": "get_sponsors",
+-        "responses": {
+-          "200": {
+-            "description": "Successful response",
+-            "content": {
+-              "application/json": {
+-                "schema": {
+-                  "type": "object",
+-                  "properties": {
+-                    "success": {
+-                      "type": "boolean"
+-                    },
+-                    "msg": {
+-                      "type": "string"
+-                    },
+-                    "obj": {
+-                      "$ref": "#/components/schemas/SponsorList"
+-                    }
+-                  }
+-                },
+-                "example": {
+-                  "success": true,
+-                  "obj": {
+-                    "contact": "https://t.me/example",
+-                    "sponsors": [
+-                      {
+-                        "enable": true,
+-                        "from": "2026-10-01T00:00:00Z",
+-                        "id": "acme-2026-10",
+-                        "link": "https://acme.example/?utm_source=3x-ui",
+-                        "logo": "/sponsors/logo/acme.png",
+-                        "name": "Acme VPS",
+-                        "slots": [
+-                          ""
+-                        ],
+-                        "text": {},
+-                        "title": {},
+-                        "until": "2026-11-01T00:00:00Z"
+-                      }
+-                    ]
+-                  }
+-                }
+-              }
+-            }
+-          }
+-        }
+-      }
+-    },
+     "/getTwoFactorEnable": {
+       "post": {
+         "tags": [
+diff --git a/frontend/public/openapi.json b/frontend/public/openapi.json
+index 4877ccf..9f15b9b 100644
+--- a/frontend/public/openapi.json
++++ b/frontend/public/openapi.json
+@@ -6593,60 +6593,6 @@
+         }
+       }
+     },
+-    "/sponsors": {
+-      "get": {
+-        "tags": [
+-          "Authentication"
+-        ],
+-        "summary": "Public. Active paid sponsor placements read from the project sponsors.json (cached for 1h); entries outside their from/until window are dropped. Logos are proxied by the panel at /sponsors/logo/{name}. Used by the login page and panel sponsor slots.",
+-        "operationId": "get_sponsors",
+-        "responses": {
+-          "200": {
+-            "description": "Successful response",
+-            "content": {
+-              "application/json": {
+-                "schema": {
+-                  "type": "object",
+-                  "properties": {
+-                    "success": {
+-                      "type": "boolean"
+-                    },
+-                    "msg": {
+-                      "type": "string"
+-                    },
+-                    "obj": {
+-                      "$ref": "#/components/schemas/SponsorList"
+-                    }
+-                  }
+-                },
+-                "example": {
+-                  "success": true,
+-                  "obj": {
+-                    "contact": "https://t.me/example",
+-                    "sponsors": [
+-                      {
+-                        "enable": true,
+-                        "from": "2026-10-01T00:00:00Z",
+-                        "id": "acme-2026-10",
+-                        "link": "https://acme.example/?utm_source=3x-ui",
+-                        "logo": "/sponsors/logo/acme.png",
+-                        "name": "Acme VPS",
+-                        "slots": [
+-                          ""
+-                        ],
+-                        "text": {},
+-                        "title": {},
+-                        "until": "2026-11-01T00:00:00Z"
+-                      }
+-                    ]
+-                  }
+-                }
+-              }
+-            }
+-          }
+-        }
+-      }
+-    },
+     "/getTwoFactorEnable": {
+       "post": {
+         "tags": [
+diff --git a/frontend/src/components/command-palette/CommandPalette.tsx b/frontend/src/components/command-palette/CommandPalette.tsx
+index 5bf820c..a2743db 100644
+--- a/frontend/src/components/command-palette/CommandPalette.tsx
++++ b/frontend/src/components/command-palette/CommandPalette.tsx
+@@ -84,7 +84,6 @@ export const PALETTE_KEYWORDS: Record<string, string[]> = {
+   '/settings': ['settings', 'config', 'port', 'password', 'ssl', 'telegram'],
+   '/xray': ['xray', 'templates', 'balancer', 'dns'],
+   '/api-docs': ['api', 'api docs', 'swagger', 'rest api', 'endpoints'],
+-  '/sponsors': ['sponsors', 'sponsor', 'partners'],
+ };
+ 
+ export default function CommandPalette() {
+diff --git a/frontend/src/layouts/AppSidebar.tsx b/frontend/src/layouts/AppSidebar.tsx
+index 52aa347..32812f1 100644
+--- a/frontend/src/layouts/AppSidebar.tsx
++++ b/frontend/src/layouts/AppSidebar.tsx
+@@ -14,7 +14,6 @@ import {
+   DesktopOutlined,
+   DiscordOutlined,
+   GithubOutlined,
+-  HeartOutlined,
+   LogoutOutlined,
+   MailOutlined,
+   MenuOutlined,
+@@ -40,7 +39,6 @@ import { useCommandPalette } from '@/components/command-palette/useCommandPalett
+ import { PANEL_ROUTES } from '@/routes/panelRoutes';
+ import './AppSidebar.css';
+ 
+-const DONATE_URL = 'https://donate.sanaei.dev/';
+ // The palette listens for Ctrl as well as Cmd, so the chip must not show a
+ // Mac glyph to the Linux and Windows operators who are most of this panel's.
+ const SHORTCUT_MODIFIER = /Mac|iPhone|iPad|iPod/.test(navigator.userAgent) ? '⌘' : 'Ctrl';
+@@ -53,21 +51,6 @@ const SIDEBAR_PINNED_KEY = 'sidebar-pinned';
+ 
+ let hoveredAcrossRemounts = false;
+ 
+-function DonateButton({ ariaLabel }: { ariaLabel: string }) {
+-  return (
+-    <a
+-      href={DONATE_URL}
+-      target="_blank"
+-      rel="noopener noreferrer"
+-      className="sidebar-donate"
+-      aria-label={ariaLabel}
+-      title={ariaLabel}
+-    >
+-      <HeartOutlined aria-hidden />
+-    </a>
+-  );
+-}
+-
+ function DocsButton({ ariaLabel }: { ariaLabel: string }) {
+   return (
+     <a
+@@ -389,7 +372,6 @@ export default function AppSidebar() {
+                 {pinned ? <PushpinFilled aria-hidden /> : <PushpinOutlined aria-hidden />}
+               </button>
+               <DocsButton ariaLabel={t('menu.docs') || 'Documentation'} />
+-              <DonateButton ariaLabel={t('menu.donate') || 'Donate'} />
+               <ThemeCycleButton
+                 id="theme-cycle"
+                 mode={mode}
+@@ -467,7 +449,6 @@ export default function AppSidebar() {
+           </div>
+           <div className="drawer-header-actions">
+             <DocsButton ariaLabel={t('menu.docs') || 'Documentation'} />
+-            <DonateButton ariaLabel={t('menu.donate') || 'Donate'} />
+             <ThemeCycleButton
+               id="theme-cycle-drawer"
+               mode={mode}
+diff --git a/frontend/src/lib/panel-version.ts b/frontend/src/lib/panel-version.ts
+index 17450e5..e9a0851 100644
+--- a/frontend/src/lib/panel-version.ts
++++ b/frontend/src/lib/panel-version.ts
+@@ -1,10 +1,7 @@
+-// Mirror of web/service/panel.go isNewerVersion: parse a vMAJOR.MINOR.PATCH tag
+-// and report whether `latest` is ahead of `current`. When either side isn't a
+-// clean three-part numeric tag, fall back to a normalized string inequality —
+-// the same heuristic the Go side uses so the node "update available" badge
+-// agrees with what the server would decide.
++// Match the Go release comparison, ignoring SemVer build stamps.
++// Non-numeric tags keep the existing string comparison fallback.
+ function parseVersionParts(version: string): [number, number, number] | null {
+-  const parts = version.trim().replace(/^v/, '').split('.');
++  const parts = version.trim().replace(/^v/, '').split('+', 1)[0].split('.');
+   if (parts.length !== 3) return null;
+   const out: number[] = [];
+   for (const part of parts) {
+diff --git a/frontend/src/lib/subscription-download.ts b/frontend/src/lib/subscription-download.ts
+new file mode 100644
+index 0000000..91b8a63
+--- /dev/null
++++ b/frontend/src/lib/subscription-download.ts
+@@ -0,0 +1,5 @@
++export function subscriptionDownloadUrl(value: string): string {
++  const url = new URL(value, window.location?.href);
++  url.searchParams.set('view', 'raw');
++  return url.href;
++}
+diff --git a/frontend/src/pages/api-docs/endpoints.ts b/frontend/src/pages/api-docs/endpoints.ts
+index 8eb435b..a217311 100644
+--- a/frontend/src/pages/api-docs/endpoints.ts
++++ b/frontend/src/pages/api-docs/endpoints.ts
+@@ -236,13 +236,6 @@ export const sections: readonly Section[] = [
+           'Mint a CSRF token for the current session. The SPA replays it in the X-CSRF-Token header on unsafe requests. Bearer-token callers can skip this — the middleware short-circuits CSRF for authenticated API requests.',
+         response: '{\n  "success": true,\n  "obj": "csrf-token-string"\n}',
+       },
+-      {
+-        method: 'GET',
+-        path: '/sponsors',
+-        summary:
+-          'Public. Active paid sponsor placements read from the project sponsors.json (cached for 1h); entries outside their from/until window are dropped. Logos are proxied by the panel at /sponsors/logo/{name}. Used by the login page and panel sponsor slots.',
+-        responseSchema: 'SponsorList',
+-      },
+       {
+         method: 'POST',
+         path: '/getTwoFactorEnable',
+diff --git a/frontend/src/pages/clients/ClientInfoModal.css b/frontend/src/pages/clients/ClientInfoModal.css
+index 51a135d..043f723 100644
+--- a/frontend/src/pages/clients/ClientInfoModal.css
++++ b/frontend/src/pages/clients/ClientInfoModal.css
+@@ -147,3 +147,9 @@
+ .link-row-title-anchor:hover {
+   text-decoration-color: var(--ant-color-primary);
+ }
++
++.yaml-download-link {
++  white-space: normal;
++  overflow-wrap: anywhere;
++  direction: ltr;
++}
+diff --git a/frontend/src/pages/clients/ClientInfoModal.tsx b/frontend/src/pages/clients/ClientInfoModal.tsx
+index 0419d50..56ccc1c 100644
+--- a/frontend/src/pages/clients/ClientInfoModal.tsx
++++ b/frontend/src/pages/clients/ClientInfoModal.tsx
+@@ -20,6 +20,7 @@ import type { ClientRecord, InboundOption } from '@/hooks/useClients';
+ import { isPostQuantumLink } from '@/lib/xray/inbound-link';
+ import { LinkTags, linkMetaText, parseLinkParts } from '@/lib/xray/link-label';
+ import { QrPanel } from '@/pages/inbounds/qr';
++import { subscriptionDownloadUrl } from '@/lib/subscription-download';
+ import ClientHwidListModal from '@/components/clients/ClientHwidList';
+ import ConfigBlock from '@/components/clients/ConfigBlock';
+ import {
+@@ -187,7 +188,7 @@ export default function ClientInfoModal({
+       : '';
+   const subClashLink =
+     subId && subSettings?.subClashEnable && subSettings?.subClashURI
+-      ? subSettings.subClashURI + subId
++      ? subscriptionDownloadUrl(subSettings.subClashURI + subId)
+       : '';
+ 
+   const showSubscription = !!(subSettings?.enable && client?.subId);
+@@ -691,17 +692,17 @@ export default function ClientInfoModal({
+                   <div className="link-row">
+                     <Tooltip title="Clash / Mihomo">
+                       <Tag color="gold" className="link-row-tag">
+-                        CLASH
++                        YAML
+                       </Tag>
+                     </Tooltip>
+                     <a
+                       href={subClashLink}
+                       target="_blank"
+                       rel="noopener noreferrer"
+-                      className="link-row-title link-row-title-anchor"
++                      className="link-row-title link-row-title-anchor yaml-download-link"
+                       title={subClashLink}
+                     >
+-                      {client.subId}
++                      {subClashLink}
+                     </a>
+                     <div className="link-row-actions">
+                       <Tooltip title={t('copy')}>
+@@ -729,6 +730,7 @@ export default function ClientInfoModal({
+                         content={
+                           <QrPanel
+                             value={subClashLink}
++                            downloadUrl={subClashLink}
+                             remark={`${client.email} — Clash / Mihomo`}
+                             size={220}
+                           />
+diff --git a/frontend/src/pages/clients/ClientQrModal.tsx b/frontend/src/pages/clients/ClientQrModal.tsx
+index ecfd9b4..d6442b5 100644
+--- a/frontend/src/pages/clients/ClientQrModal.tsx
++++ b/frontend/src/pages/clients/ClientQrModal.tsx
+@@ -10,6 +10,7 @@ import { HappLinkResultSchema } from '@/generated/zod';
+ import { isPostQuantumLink } from '@/lib/xray/inbound-link';
+ import { LinkTags, linkMetaText, parseLinkParts } from '@/lib/xray/link-label';
+ import { QrPanel } from '@/pages/inbounds/qr';
++import { subscriptionDownloadUrl } from '@/lib/subscription-download';
+ import type { ClientRecord, InboundOption } from '@/hooks/useClients';
+ import { formatTunnelConfigMeta } from '@/lib/inbounds/label';
+ import {
+@@ -32,6 +33,8 @@ interface SubSettings {
+   subURI: string;
+   subJsonURI: string;
+   subJsonEnable: boolean;
++  subClashEnable?: boolean;
++  subClashURI?: string;
+   publicHost?: string;
+ }
+ 
+@@ -248,6 +251,10 @@ function ClientQrModalContent({
+     subId && subEnabled && subSettings?.subJsonEnable && subSettings?.subJsonURI
+       ? subSettings.subJsonURI + subId
+       : '';
++  const subClashLink =
++    subId && subEnabled && subSettings.subClashEnable && subSettings.subClashURI
++      ? subscriptionDownloadUrl(subSettings.subClashURI + subId)
++      : '';
+   const clientId = client?.id;
+   const clientSubId = subId ?? '';
+   const happLinkEnabled = subSettings.happLinkEnable === true;
+@@ -380,6 +387,7 @@ function ClientQrModalContent({
+   const hasAnything =
+     !!subLink ||
+     !!subJsonLink ||
++    !!subClashLink ||
+     wgConfigs.length > 0 ||
+     awgConfigs.length > 0 ||
+     tuicConfigs.length > 0 ||
+@@ -449,6 +457,29 @@ function ClientQrModalContent({
+         children: <QrPanel value={subJsonLink} remark={`${client?.email || ''} — JSON`} />,
+       });
+     }
++    if (subClashLink) {
++      out.push({
++        key: 'subClash',
++        label: 'YAML (Clash / Mihomo)',
++        children: (
++          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
++            <Typography.Link
++              href={subClashLink}
++              target="_blank"
++              rel="noopener noreferrer"
++              style={{ overflowWrap: 'anywhere', direction: 'ltr' }}
++            >
++              {subClashLink}
++            </Typography.Link>
++            <QrPanel
++              value={subClashLink}
++              downloadUrl={subClashLink}
++              remark={`${client?.email || ''} — YAML (Clash / Mihomo)`}
++            />
++          </div>
++        ),
++      });
++    }
+     links.forEach((link, idx) => {
+       const parts = parseLinkParts(link);
+       const meta = parts ? linkMetaText(parts) : '';
+@@ -540,6 +571,7 @@ function ClientQrModalContent({
+   }, [
+     subLink,
+     subJsonLink,
++    subClashLink,
+     variant,
+     happLink,
+     happLoading,
+diff --git a/frontend/src/pages/inbounds/qr/QrPanel.tsx b/frontend/src/pages/inbounds/qr/QrPanel.tsx
+index e05a758..725b429 100644
+--- a/frontend/src/pages/inbounds/qr/QrPanel.tsx
++++ b/frontend/src/pages/inbounds/qr/QrPanel.tsx
+@@ -11,6 +11,7 @@ interface QrPanelProps {
+   value: string;
+   remark?: string;
+   downloadName?: string;
++  downloadUrl?: string;
+   size?: number;
+   showQr?: boolean;
+ }
+@@ -59,6 +60,7 @@ export default function QrPanel({
+   value,
+   remark = '',
+   downloadName = '',
++  downloadUrl = '',
+   size = 360,
+   showQr = true,
+ }: QrPanelProps) {
+@@ -129,6 +131,18 @@ export default function QrPanel({
+             />
+           </Tooltip>
+         )}
++        {downloadUrl && (
++          <Tooltip title={t('download')}>
++            <Button
++              size="small"
++              icon={<DownloadOutlined aria-hidden />}
++              aria-label={t('download')}
++              href={downloadUrl}
++              target="_blank"
++              rel="noopener noreferrer"
++            />
++          </Tooltip>
++        )}
+       </div>
+       {showQr && (
+         <div
+diff --git a/frontend/src/pages/index/IndexPage.tsx b/frontend/src/pages/index/IndexPage.tsx
+index 63fda3f..a3788c7 100644
+--- a/frontend/src/pages/index/IndexPage.tsx
++++ b/frontend/src/pages/index/IndexPage.tsx
+@@ -22,7 +22,6 @@ import { useStatusQuery } from '@/api/queries/useStatusQuery';
+ import { useMediaQuery } from '@/hooks/useMediaQuery';
+ import AppSidebar from '@/layouts/AppSidebar';
+ import { LazyMount } from '@/components/utility';
+-import SponsorSlot from '@/components/sponsor/SponsorSlot';
+ import { setMessageInstance } from '@/utils/messageBus';
+ import OverviewActionBar from './OverviewActionBar';
+ import VitalTile from './VitalTile';
+@@ -226,8 +225,6 @@ export default function IndexPage() {
+                     onOpenVersionSwitch={() => setVersionOpen(true)}
+                   />
+ 
+-                  <SponsorSlot slot="dashboard" />
+-
+                   {health && (
+                     <div className="ov-health" style={{ color: health.color }}>
+                       <span className="ov-health-mark" />
+diff --git a/frontend/src/pages/login/LoginPage.tsx b/frontend/src/pages/login/LoginPage.tsx
+index 8c6a96e..1c4a26f 100644
+--- a/frontend/src/pages/login/LoginPage.tsx
++++ b/frontend/src/pages/login/LoginPage.tsx
+@@ -27,7 +27,6 @@ import { FormProvider, useForm } from 'react-hook-form';
+ import { HttpUtil, LanguageManager } from '@/utils';
+ import { FormField, rhfZodValidate } from '@/components/form/rhf';
+ import { setMessageInstance } from '@/utils/messageBus';
+-import SponsorSlot from '@/components/sponsor/SponsorSlot';
+ import { pauseAnimationsUntilLeave, themeModeKey, useTheme } from '@/hooks/useTheme';
+ import { LoginFormSchema, TwoFactorCodeSchema, type LoginFormValues } from '@/schemas/login';
+ import './LoginPage.css';
+@@ -251,7 +250,6 @@ export default function LoginPage() {
+                     </Form.Item>
+                   </Form>
+                 </FormProvider>
+-                <SponsorSlot slot="login" variant="compact" className="login-sponsor" />
+               </div>
+             )}
+           </div>
+diff --git a/frontend/src/routes.tsx b/frontend/src/routes.tsx
+index 6f5035b..ddae67a 100644
+--- a/frontend/src/routes.tsx
++++ b/frontend/src/routes.tsx
+@@ -1,5 +1,5 @@
+ import { Suspense } from 'react';
+-import { createBrowserRouter, type RouteObject } from 'react-router';
++import { createBrowserRouter, Navigate, type RouteObject } from 'react-router';
+ import { Spin } from 'antd';
+ 
+ import PanelLayout from '@/layouts/PanelLayout';
+@@ -30,10 +30,13 @@ export const routes: RouteObject[] = [
+   {
+     path: '/',
+     element: <PanelLayout />,
+-    children: PANEL_ROUTES.map((route) => {
+-      const element = withSuspense(<route.component />);
+-      return route.path === '/' ? { index: true, element } : { path: route.path.slice(1), element };
+-    }),
++    children: [
++      ...PANEL_ROUTES.map((route) => {
++        const element = withSuspense(<route.component />);
++        return route.path === '/' ? { index: true, element } : { path: route.path.slice(1), element };
++      }),
++      { path: 'sponsors', element: <Navigate to="/" replace /> },
++    ],
+   },
+ ];
+ 
+diff --git a/frontend/src/routes/panelRoutes.tsx b/frontend/src/routes/panelRoutes.tsx
+index b003a11..63ea3be 100644
+--- a/frontend/src/routes/panelRoutes.tsx
++++ b/frontend/src/routes/panelRoutes.tsx
+@@ -3,7 +3,6 @@ import type { ComponentType } from 'react';
+ import {
+   ApiOutlined,
+   ClusterOutlined,
+-  CrownOutlined,
+   DashboardOutlined,
+   ExportOutlined,
+   GlobalOutlined,
+@@ -24,7 +23,6 @@ const HostsPage = lazy(() => import('@/pages/hosts/HostsPage'));
+ const SettingsPage = lazy(() => import('@/pages/settings/SettingsPage'));
+ const XrayPage = lazy(() => import('@/pages/xray/XrayPage'));
+ const ApiDocsPage = lazy(() => import('@/pages/api-docs/ApiDocsPage'));
+-const SponsorsPage = lazy(() => import('@/pages/sponsors/SponsorsPage'));
+ 
+ export interface PanelRoute {
+   path: string;
+@@ -47,7 +45,6 @@ export const PANEL_ROUTES: PanelRoute[] = [
+   { path: '/settings', titleKey: 'menu.settings', icon: SettingOutlined, component: SettingsPage },
+   { path: '/xray', titleKey: 'menu.xray', icon: ToolOutlined, component: XrayPage },
+   { path: '/api-docs', titleKey: 'menu.apiDocs', icon: ApiOutlined, component: ApiDocsPage },
+-  { path: '/sponsors', titleKey: 'menu.sponsors', icon: CrownOutlined, component: SponsorsPage },
+ ];
+ 
+ export const PANEL_ROUTE_PATHS = PANEL_ROUTES.map((route) => route.path);
+diff --git a/frontend/src/test/client-info-yaml.test.tsx b/frontend/src/test/client-info-yaml.test.tsx
+new file mode 100644
+index 0000000..73230b6
+--- /dev/null
++++ b/frontend/src/test/client-info-yaml.test.tsx
+@@ -0,0 +1,34 @@
++import { act, fireEvent, screen } from '@testing-library/react';
++import { describe, expect, it, vi } from 'vitest';
++import ClientInfoModal from '@/pages/clients/ClientInfoModal';
++import { ClipboardManager } from '@/utils';
++import { renderWithProviders } from './test-utils';
++
++describe('ClientInfoModal YAML download link', () => {
++  it('shows and copies the full direct YAML URL', async () => {
++    const copy = vi.spyOn(ClipboardManager, 'copyText').mockResolvedValue(true);
++    renderWithProviders(
++      <ClientInfoModal
++        open
++        client={{ id: 42, email: 'alice@example.com', subId: 'alpha' }}
++        inboundsById={{}}
++        isOnline={false}
++        onOpenChange={vi.fn()}
++        subSettings={{
++          enable: true,
++          subURI: 'https://panel.example/sub/',
++          subJsonEnable: false,
++          subJsonURI: '',
++          subClashEnable: true,
++          subClashURI: 'https://panel.example/clash/',
++        }}
++      />,
++    );
++    await act(async () => {});
++    const link = screen.getByRole('link', { name: 'https://panel.example/clash/alpha?view=raw' });
++    expect(link.getAttribute('href')).toBe('https://panel.example/clash/alpha?view=raw');
++    const row = link.closest('.link-row')!;
++    fireEvent.click(row.querySelector('button[aria-label="Copy"]')!);
++    expect(copy).toHaveBeenCalledWith('https://panel.example/clash/alpha?view=raw');
++  });
++});
+diff --git a/frontend/src/test/client-qr-modal.test.tsx b/frontend/src/test/client-qr-modal.test.tsx
+index 141de33..1ee6991 100644
+--- a/frontend/src/test/client-qr-modal.test.tsx
++++ b/frontend/src/test/client-qr-modal.test.tsx
+@@ -1,4 +1,4 @@
+-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
++import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+ import { beforeEach, describe, expect, it, vi } from 'vitest';
+ import { createRef, forwardRef, useImperativeHandle, useState } from 'react';
+ import { MemoryRouter, useLocation } from 'react-router';
+@@ -33,6 +33,8 @@ const SUB_SETTINGS = {
+ 
+ type TestSubSettings = Omit<typeof SUB_SETTINGS, 'happLinkEnable'> & {
+   happLinkEnable?: boolean;
++  subClashEnable?: boolean;
++  subClashURI?: string;
+ };
+ 
+ interface SubjectProps {
+@@ -134,6 +136,36 @@ describe('ClientQrModal Happ presentation', () => {
+     vi.mocked(HttpUtil.post).mockReset();
+   });
+ 
++  it('provides the direct YAML download URL in its QR entry', async () => {
++    renderSubject({
++      subSettings: {
++        ...SUB_SETTINGS,
++        subClashEnable: true,
++        subClashURI: 'https://panel.example/clash/',
++      },
++    });
++    await settleSubLinks();
++    fireEvent.click(screen.getByText('YAML (Clash / Mihomo)'));
++    const link = screen.getByRole('link', { name: 'https://panel.example/clash/alpha?view=raw' });
++    expect(link.getAttribute('href')).toBe('https://panel.example/clash/alpha?view=raw');
++    expect(within(link.parentElement!).getByTestId('qr-panel-value').textContent).toBe(
++      'https://panel.example/clash/alpha?view=raw',
++    );
++    expect(HttpUtil.post).not.toHaveBeenCalled();
++  });
++
++  it('hides the YAML entry when the format is disabled', async () => {
++    renderSubject({
++      subSettings: {
++        ...SUB_SETTINGS,
++        subClashEnable: false,
++        subClashURI: 'https://panel.example/clash/',
++      },
++    });
++    await settleSubLinks();
++    expect(screen.queryByText('YAML (Clash / Mihomo)')).toBeNull();
++  });
++
+   it('opens on Standard without generating a Happ link', async () => {
+     renderSubject();
+     await settleSubLinks();
+diff --git a/frontend/src/test/navigation-contract.test.tsx b/frontend/src/test/navigation-contract.test.tsx
+index 11f7531..f914c68 100644
+--- a/frontend/src/test/navigation-contract.test.tsx
++++ b/frontend/src/test/navigation-contract.test.tsx
+@@ -30,11 +30,11 @@ describe('panel navigation', () => {
+     expect(new Set(PANEL_ROUTE_PATHS).size).toBe(PANEL_ROUTE_PATHS.length);
+   });
+ 
+-  it('routes every manifest path', () => {
++  it('routes every manifest path and the retired sponsors redirect', () => {
+     const childPaths = (routes[0].children ?? []).map((child) =>
+       child.index ? '/' : `/${child.path ?? ''}`,
+     );
+-    expect(childPaths.sort()).toEqual([...PANEL_ROUTE_PATHS].sort());
++    expect(childPaths.sort()).toEqual([...PANEL_ROUTE_PATHS, '/sponsors'].sort());
+   });
+ 
+   it('translates every title key', () => {
+diff --git a/frontend/src/test/panel-version.test.ts b/frontend/src/test/panel-version.test.ts
+index 94760b5..5fe2fce 100644
+--- a/frontend/src/test/panel-version.test.ts
++++ b/frontend/src/test/panel-version.test.ts
+@@ -21,6 +21,12 @@ describe('isPanelUpdateAvailable', () => {
+     expect(isPanelUpdateAvailable('2.6.5', 'v2.6.4')).toBe(true);
+   });
+ 
++  it('ignores custom build stamps when checking release updates', () => {
++    expect(isPanelUpdateAvailable('v3.11.0', '3.11.0+custom.20261127')).toBe(false);
++    expect(isPanelUpdateAvailable('3.11.0', '3.11.1+custom.20261127')).toBe(false);
++    expect(isPanelUpdateAvailable('3.11.1', '3.11.0+custom.20261127')).toBe(true);
++  });
++
+   it('never flags when a version is unknown', () => {
+     expect(isPanelUpdateAvailable('', '2.6.4')).toBe(false);
+     expect(isPanelUpdateAvailable('2.6.5', '')).toBe(false);
+diff --git a/frontend/src/test/qr-panel-readable.test.tsx b/frontend/src/test/qr-panel-readable.test.tsx
+index 6323cf8..2a36bf3 100644
+--- a/frontend/src/test/qr-panel-readable.test.tsx
++++ b/frontend/src/test/qr-panel-readable.test.tsx
+@@ -1,4 +1,4 @@
+-import { render } from '@testing-library/react';
++import { render, screen } from '@testing-library/react';
+ import { describe, expect, it } from 'vitest';
+ 
+ import { genAmneziaWGConfig } from '@/lib/xray/inbound-link';
+@@ -71,6 +71,11 @@ function qrGeometry(value: string): { viewBox: string; foreground: string } {
+ }
+ 
+ describe('QrPanel dense AmneziaWG config', () => {
++  it('downloads URL content without saving the URL as a text file', () => {
++    const link = 'https://panel.example/clash/alpha?view=raw';
++    render(<QrPanel value={link} downloadUrl={link} />);
++    expect(screen.getByRole('link', { name: 'Download' }).getAttribute('href')).toBe(link);
++  });
+   it('keeps the complete 3.1 config readable across the DisableCookies QR boundary', () => {
+     const complete = awgConfig(true);
+     const withoutDisableCookies = awgConfig(false);
+diff --git a/frontend/src/test/subscription-download.test.ts b/frontend/src/test/subscription-download.test.ts
+new file mode 100644
+index 0000000..f9d78b9
+--- /dev/null
++++ b/frontend/src/test/subscription-download.test.ts
+@@ -0,0 +1,13 @@
++import { describe, expect, it } from 'vitest';
++import { subscriptionDownloadUrl } from '@/lib/subscription-download';
++
++describe('subscriptionDownloadUrl', () => {
++  it('preserves query parameters and fragments while replacing view', () => {
++    const result = new URL(
++      subscriptionDownloadUrl('https://panel.example/clash/alpha?hwid=device&view=html#profile'),
++    );
++    expect(result.searchParams.get('hwid')).toBe('device');
++    expect(result.searchParams.getAll('view')).toEqual(['raw']);
++    expect(result.hash).toBe('#profile');
++  });
++});
+diff --git a/internal/util/version/version.go b/internal/util/version/version.go
+index 42f6f42..be16e57 100644
+--- a/internal/util/version/version.go
++++ b/internal/util/version/version.go
+@@ -7,7 +7,7 @@ import (
+ )
+ 
+ // Compare returns -1, 0 or 1 as a is older than, equal to or newer than b, and
+-// false when either side is not a plain MAJOR.MINOR.PATCH version.
++// false when either side is not a MAJOR.MINOR.PATCH version. Build stamps are ignored.
+ func Compare(a, b string) (int, bool) {
+ 	aParts, okA := parse(a)
+ 	bParts, okB := parse(b)
+@@ -32,7 +32,8 @@ func Normalize(v string) string {
+ 
+ func parse(v string) ([3]int, bool) {
+ 	var result [3]int
+-	parts := strings.Split(Normalize(v), ".")
++	release, _, _ := strings.Cut(Normalize(v), "+")
++	parts := strings.Split(release, ".")
+ 	if len(parts) != 3 {
+ 		return result, false
+ 	}
+diff --git a/internal/web/controller/index.go b/internal/web/controller/index.go
+index ba0bae3..c186868 100644
+--- a/internal/web/controller/index.go
++++ b/internal/web/controller/index.go
+@@ -6,7 +6,6 @@ import (
+ 	"time"
+ 
+ 	"github.com/mhsanaei/3x-ui/v3/internal/logger"
+-	"github.com/mhsanaei/3x-ui/v3/internal/web/entity"
+ 	"github.com/mhsanaei/3x-ui/v3/internal/web/middleware"
+ 	"github.com/mhsanaei/3x-ui/v3/internal/web/service"
+ 	"github.com/mhsanaei/3x-ui/v3/internal/web/service/panel"
+@@ -53,26 +52,13 @@ func (a *IndexController) initRouter(g *gin.RouterGroup) {
+ 	g.POST("/getTwoFactorEnable", middleware.CSRFMiddleware(getRemoteIp), a.getTwoFactorEnable)
+ }
+ 
+-// sponsors is public so the login page can render its slot; failures stay silent.
++// Keep older clients compatible without retrieving promotional content.
+ func (a *IndexController) sponsors(c *gin.Context) {
+-	list, err := a.panelService.GetSponsors()
+-	if err != nil {
+-		logger.Debug("sponsors fetch failed:", err)
+-		c.JSON(http.StatusOK, entity.Msg{Success: false})
+-		return
+-	}
+-	jsonObj(c, list, nil)
++	jsonObj(c, &panel.SponsorList{Sponsors: []panel.Sponsor{}}, nil)
+ }
+ 
+ func (a *IndexController) sponsorLogo(c *gin.Context) {
+-	data, contentType, err := a.panelService.GetSponsorLogo(c.Param("name"))
+-	if err != nil {
+-		logger.Debug("sponsor logo failed:", err)
+-		c.Status(http.StatusNotFound)
+-		return
+-	}
+-	c.Header("Cache-Control", "public, max-age=3600")
+-	c.Data(http.StatusOK, contentType, data)
++	c.Status(http.StatusNotFound)
+ }
+ 
+ // index handles the root route, redirecting logged-in users to the panel or showing the login page.
+diff --git a/internal/web/controller/sponsors_disabled_test.go b/internal/web/controller/sponsors_disabled_test.go
+new file mode 100644
+index 0000000..5814444
+--- /dev/null
++++ b/internal/web/controller/sponsors_disabled_test.go
+@@ -0,0 +1,35 @@
++package controller
++
++import (
++	"encoding/json"
++	"net/http"
++	"net/http/httptest"
++	"testing"
++
++	"github.com/gin-gonic/gin"
++)
++
++func TestSponsorEndpointsDisabled(t *testing.T) {
++	router := gin.New()
++	NewIndexController(router.Group("/"))
++	response := httptest.NewRecorder()
++	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/sponsors", nil))
++	var body struct {
++		Success bool `json:"success"`
++		Obj     struct {
++			Contact  string `json:"contact"`
++			Sponsors []any  `json:"sponsors"`
++		} `json:"obj"`
++	}
++	if err := json.Unmarshal(response.Body.Bytes(), &body); err != nil {
++		t.Fatal(err)
++	}
++	if response.Code != http.StatusOK || !body.Success || body.Obj.Contact != "" || body.Obj.Sponsors == nil || len(body.Obj.Sponsors) != 0 {
++		t.Fatalf("unexpected sponsor response: %d %s", response.Code, response.Body.String())
++	}
++	response = httptest.NewRecorder()
++	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/sponsors/logo/ad.png", nil))
++	if response.Code != http.StatusNotFound {
++		t.Fatalf("logo status = %d, want 404", response.Code)
++	}
++}
+diff --git a/internal/web/routes_contract_test.go b/internal/web/routes_contract_test.go
+index 7e6af1b..564d99f 100644
+--- a/internal/web/routes_contract_test.go
++++ b/internal/web/routes_contract_test.go
+@@ -24,7 +24,7 @@ and an entry for a removed route documents an endpoint that 404s. This test
+ constructs the real router and diffs it against the registry both ways.
+ 
+ Scope: everything under /panel/api/ plus the session-auth surface the
+-registry also documents (/login, /logout, /csrf-token, /sponsors,
++registry also documents (/login, /logout, /csrf-token,
+ /getTwoFactorEnable, /ws). SPA page routes are UI, not API, and stay out;
+ registry paths that start with "/{" describe the standalone subscription
+ server, which this engine does not serve.
+@@ -34,7 +34,6 @@ var contractExtraRoutes = map[string]bool{
+ 	"POST /login":              true,
+ 	"POST /logout":             true,
+ 	"GET /csrf-token":          true,
+-	"GET /sponsors":            true,
+ 	"POST /getTwoFactorEnable": true,
+ 	"GET /ws":                  true,
+ }
+diff --git a/internal/web/service/panel/panel_test.go b/internal/web/service/panel/panel_test.go
+index 9677606..c496a7f 100644
+--- a/internal/web/service/panel/panel_test.go
++++ b/internal/web/service/panel/panel_test.go
+@@ -24,6 +24,9 @@ func TestIsNewerVersion(t *testing.T) {
+ 		{"v2.9.3", "2.9.3", false},
+ 		{"v2.9.2", "2.9.3", false},
+ 		{"v3.0.0", "2.9.3", true},
++		{"v3.11.0", "3.11.0+custom.20261127", false},
++		{"3.11.0", "3.11.1+custom.20261127", false},
++		{"3.11.1", "3.11.0+custom.20261127", true},
+ 	}
+ 
+ 	for _, tc := range cases {
+diff --git a/internal/web/translation/ar-EG.json b/internal/web/translation/ar-EG.json
+index 7238b09..5c5f1f7 100644
+--- a/internal/web/translation/ar-EG.json
++++ b/internal/web/translation/ar-EG.json
+@@ -121,8 +121,6 @@
+     "routing": "التوجيه",
+     "outbounds": "الصادرات",
+     "apiDocs": "توثيق API",
+-    "donate": "تبرع",
+-    "sponsors": "الرعاة",
+     "hosts": "المضيفات",
+     "docs": "التوثيق",
+     "openMenu": "فتح القائمة",
+diff --git a/internal/web/translation/en-US.json b/internal/web/translation/en-US.json
+index 5df5f1e..3102606 100644
+--- a/internal/web/translation/en-US.json
++++ b/internal/web/translation/en-US.json
+@@ -122,8 +122,6 @@
+     "routing": "Routing",
+     "outbounds": "Outbounds",
+     "apiDocs": "API Docs",
+-    "donate": "Donate",
+-    "sponsors": "Sponsors",
+     "docs": "Documentation",
+     "openMenu": "Open menu",
+     "pinSidebar": "Pin sidebar",
+diff --git a/internal/web/translation/es-ES.json b/internal/web/translation/es-ES.json
+index df05bd1..08915c9 100644
+--- a/internal/web/translation/es-ES.json
++++ b/internal/web/translation/es-ES.json
+@@ -121,8 +121,6 @@
+     "routing": "Enrutamiento",
+     "outbounds": "Salidas",
+     "apiDocs": "Documentación de la API",
+-    "donate": "Donar",
+-    "sponsors": "Patrocinadores",
+     "hosts": "Hosts",
+     "docs": "Documentación",
+     "openMenu": "Abrir menú",
+diff --git a/internal/web/translation/fa-IR.json b/internal/web/translation/fa-IR.json
+index b898621..29bee38 100644
+--- a/internal/web/translation/fa-IR.json
++++ b/internal/web/translation/fa-IR.json
+@@ -121,8 +121,6 @@
+     "routing": "مسیریابی",
+     "outbounds": "خروجی‌ها",
+     "apiDocs": "مستندات API",
+-    "donate": "حمایت مالی",
+-    "sponsors": "اسپانسرها",
+     "hosts": "میزبان‌ها",
+     "docs": "مستندات",
+     "openMenu": "باز کردن منو",
+diff --git a/internal/web/translation/id-ID.json b/internal/web/translation/id-ID.json
+index 77df992..29f7c29 100644
+--- a/internal/web/translation/id-ID.json
++++ b/internal/web/translation/id-ID.json
+@@ -121,8 +121,6 @@
+     "routing": "Pengalihan",
+     "outbounds": "Outbound",
+     "apiDocs": "Dokumentasi API",
+-    "donate": "Donasi",
+-    "sponsors": "Sponsor",
+     "hosts": "Host",
+     "docs": "Dokumentasi",
+     "openMenu": "Buka menu",
+diff --git a/internal/web/translation/ja-JP.json b/internal/web/translation/ja-JP.json
+index 34cdd4d..4ad8eb4 100644
+--- a/internal/web/translation/ja-JP.json
++++ b/internal/web/translation/ja-JP.json
+@@ -121,8 +121,6 @@
+     "routing": "ルーティング",
+     "outbounds": "アウトバウンド",
+     "apiDocs": "API ドキュメント",
+-    "donate": "寄付",
+-    "sponsors": "スポンサー",
+     "hosts": "ホスト",
+     "docs": "ドキュメント",
+     "openMenu": "メニューを開く",
+diff --git a/internal/web/translation/pt-BR.json b/internal/web/translation/pt-BR.json
+index 781f6cd..257b5bc 100644
+--- a/internal/web/translation/pt-BR.json
++++ b/internal/web/translation/pt-BR.json
+@@ -121,8 +121,6 @@
+     "routing": "Roteamento",
+     "outbounds": "Saídas",
+     "apiDocs": "Documentação da API",
+-    "donate": "Doar",
+-    "sponsors": "Patrocinadores",
+     "hosts": "Hosts",
+     "docs": "Documentação",
+     "openMenu": "Abrir menu",
+diff --git a/internal/web/translation/ru-RU.json b/internal/web/translation/ru-RU.json
+index 5b5065d..48842f8 100644
+--- a/internal/web/translation/ru-RU.json
++++ b/internal/web/translation/ru-RU.json
+@@ -121,8 +121,6 @@
+     "routing": "Маршрутизация",
+     "outbounds": "Исходящие",
+     "apiDocs": "Документация API",
+-    "donate": "Поддержать",
+-    "sponsors": "Спонсоры",
+     "hosts": "Хосты",
+     "docs": "Документация",
+     "openMenu": "Открыть меню",
+diff --git a/internal/web/translation/sk-SK.json b/internal/web/translation/sk-SK.json
+index 1759062..50cea0f 100644
+--- a/internal/web/translation/sk-SK.json
++++ b/internal/web/translation/sk-SK.json
+@@ -122,8 +122,6 @@
+     "routing": "Smerovanie",
+     "outbounds": "Výstupy",
+     "apiDocs": "Dokumentácia API",
+-    "donate": "Podporiť projekt",
+-    "sponsors": "Sponzori",
+     "docs": "Dokumentácia",
+     "openMenu": "Otvoriť menu",
+     "pinSidebar": "Pripnúť bočné menu",
+diff --git a/internal/web/translation/tr-TR.json b/internal/web/translation/tr-TR.json
+index fbab4b8..a06d26f 100644
+--- a/internal/web/translation/tr-TR.json
++++ b/internal/web/translation/tr-TR.json
+@@ -121,8 +121,6 @@
+     "routing": "Yönlendirme",
+     "outbounds": "Giden Bağlantılar",
+     "apiDocs": "API Belgeleri",
+-    "donate": "Bağış Yap",
+-    "sponsors": "Sponsorlar",
+     "hosts": "Host'lar",
+     "docs": "Belgeler",
+     "openMenu": "Menüyü aç",
+diff --git a/internal/web/translation/uk-UA.json b/internal/web/translation/uk-UA.json
+index fb302d7..db5794d 100644
+--- a/internal/web/translation/uk-UA.json
++++ b/internal/web/translation/uk-UA.json
+@@ -121,8 +121,6 @@
+     "routing": "Маршрутизація",
+     "outbounds": "Вихідні",
+     "apiDocs": "Документація API",
+-    "donate": "Підтримати",
+-    "sponsors": "Спонсори",
+     "hosts": "Хости",
+     "docs": "Документація",
+     "openMenu": "Відкрити меню",
+diff --git a/internal/web/translation/vi-VN.json b/internal/web/translation/vi-VN.json
+index 52570f9..7f18cc7 100644
+--- a/internal/web/translation/vi-VN.json
++++ b/internal/web/translation/vi-VN.json
+@@ -121,8 +121,6 @@
+     "routing": "Định tuyến",
+     "outbounds": "Outbound",
+     "apiDocs": "Tài liệu API",
+-    "donate": "Quyên góp",
+-    "sponsors": "Nhà tài trợ",
+     "hosts": "Hosts",
+     "docs": "Tài liệu",
+     "openMenu": "Mở menu",
+diff --git a/internal/web/translation/zh-CN.json b/internal/web/translation/zh-CN.json
+index d10a4f9..5a66338 100644
+--- a/internal/web/translation/zh-CN.json
++++ b/internal/web/translation/zh-CN.json
+@@ -121,8 +121,6 @@
+     "routing": "路由",
+     "outbounds": "出站",
+     "apiDocs": "API 文档",
+-    "donate": "捐赠",
+-    "sponsors": "赞助商",
+     "hosts": "主机",
+     "docs": "文档",
+     "openMenu": "打开菜单",
+diff --git a/internal/web/translation/zh-TW.json b/internal/web/translation/zh-TW.json
+index a736e06..6ba2bd3 100644
+--- a/internal/web/translation/zh-TW.json
++++ b/internal/web/translation/zh-TW.json
+@@ -121,8 +121,6 @@
+     "routing": "路由",
+     "outbounds": "出站",
+     "apiDocs": "API 文件",
+-    "donate": "捐贈",
+-    "sponsors": "贊助商",
+     "hosts": "主機",
+     "docs": "文件",
+     "openMenu": "開啟選單",

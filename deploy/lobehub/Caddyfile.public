@@ -1,0 +1,30 @@
+# lobehub-public
+lobe.upit.top {
+    tls internal
+
+    @files path /lobe/*
+    handle @files {
+        reverse_proxy 127.0.0.1:19000 {
+            header_down Cache-Control "private, no-store"
+        }
+    }
+
+    @gateway path /ws /v2/ws
+    handle @gateway {
+        reverse_proxy 127.0.0.1:18787
+    }
+
+    @device path /device-gateway/health /device-gateway/ws
+    handle @device {
+        uri strip_prefix /device-gateway
+        reverse_proxy 127.0.0.1:18788
+    }
+
+    handle {
+        reverse_proxy 127.0.0.1:13210
+    }
+}
+
+http://lobe.upit.top {
+    redir https://lobe.upit.top{uri} permanent
+}

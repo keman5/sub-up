@@ -1,0 +1,39 @@
+{
+  "source": "https://proof.ovh.net/files/10Mb.dat",
+  "bytes_per_sample": 10485760,
+  "servers": {
+    "51tokens": {
+      "count": 30,
+      "min": 47.62,
+      "median": 48.24,
+      "mean": 48.38,
+      "p95": 48.98,
+      "max": 49.06,
+      "attempts": 30,
+      "incomplete": 0,
+      "duration_s": 59.753
+    },
+    "tyvi": {
+      "count": 30,
+      "min": 39.37,
+      "median": 43.35,
+      "mean": 42.65,
+      "p95": 44.22,
+      "max": 44.27,
+      "attempts": 30,
+      "incomplete": 0,
+      "duration_s": 59.938
+    },
+    "vmi": {
+      "count": 30,
+      "min": 156.91,
+      "median": 164.72,
+      "mean": 164.8,
+      "p95": 170.08,
+      "max": 170.56,
+      "attempts": 30,
+      "incomplete": 0,
+      "duration_s": 58.5
+    }
+  }
+}

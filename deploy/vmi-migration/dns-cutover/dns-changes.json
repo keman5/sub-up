@@ -1,0 +1,24 @@
+{
+  "method": "Microsoft Edge Cloudflare DNS UI",
+  "new_ip": "77.216.157.56",
+  "proxy_status_preserved": true,
+  "ttl_preserved": true,
+  "retained_on_old_vps": [{"hostname":"3x-ui.upit.top","ip":"38.247.128.121","verified_via":"Microsoft Edge Cloudflare DNS UI","proxy_status":"proxied","ttl":"auto"}],
+  "changed": [
+    {"hostname": "3x-ui.upit.top", "old_ip": "38.247.128.121"},
+    {"hostname": "ap1.upit.top", "old_ip": "38.247.128.121"},
+    {"hostname": "api.upit.top", "old_ip": "38.247.128.121"},
+    {"hostname": "lobe.upit.top", "old_ip": "38.247.128.121"},
+    {"hostname": "api.3dbooks.top", "old_ip": "38.247.128.121"},
+    {"hostname": "giftdock.date", "old_ip": "38.247.128.121"},
+    {"hostname": "origin.giftdock.date", "old_ip": "38.247.128.121"},
+    {"hostname": "shop.giftdock.date", "old_ip": "38.247.128.121"},
+    {"hostname": "giftdock.rayshop.bid", "old_ip": "89.116.220.139"}
+  ],
+  "already_on_new_ip": ["a2t.upit.top", "tmi.upit.top"],
+  "unpublished_legacy_aliases": ["api.51tokens.upit.top", "ap1.51tokens.upit.top"],
+  "retired_panel_record": "panel.upit.top",
+  "retired_panel_record_changed": false,
+  "other_51tokens_services_changed": false,
+  "pages_frontend_records_changed": false
+}

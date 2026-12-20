@@ -1,0 +1,219 @@
+{
+  "time_utc": "2026-12-01T02:20:17.310047+00:00",
+  "target_ip": "77.216.157.56",
+  "dns_changed_via_browser": true,
+  "changed_records": 8,
+  "retained_on_old_vps": [
+    {
+      "hostname": "3x-ui.upit.top",
+      "ip": "38.247.128.121",
+      "verified_via": "Microsoft Edge Cloudflare DNS UI",
+      "proxy_status": "proxied",
+      "ttl": "auto"
+    }
+  ],
+  "public_https_checks": {
+    "vmi": [
+      {
+        "hostname": "lobe.upit.top",
+        "status": 200,
+        "expected": 200,
+        "passed": true,
+        "public_tls_valid": true,
+        "attempts": 1,
+        "public_redirect": null
+      },
+      {
+        "hostname": "api.upit.top",
+        "status": 200,
+        "expected": 200,
+        "passed": true,
+        "public_tls_valid": true,
+        "attempts": 1,
+        "public_redirect": null
+      },
+      {
+        "hostname": "ap1.upit.top",
+        "status": 200,
+        "expected": 200,
+        "passed": true,
+        "public_tls_valid": true,
+        "attempts": 1,
+        "public_redirect": null
+      },
+      {
+        "hostname": "api.3dbooks.top",
+        "status": 200,
+        "expected": 200,
+        "passed": true,
+        "public_tls_valid": true,
+        "attempts": 1,
+        "public_redirect": null
+      },
+      {
+        "hostname": "a2t.upit.top",
+        "status": 200,
+        "expected": 200,
+        "passed": true,
+        "public_tls_valid": true,
+        "attempts": 1,
+        "public_redirect": null
+      },
+      {
+        "hostname": "tmi.upit.top",
+        "status": 302,
+        "expected": 302,
+        "passed": true,
+        "public_tls_valid": true,
+        "attempts": 1,
+        "public_redirect": null
+      },
+      {
+        "hostname": "shop.giftdock.date",
+        "status": 200,
+        "expected": 200,
+        "passed": true,
+        "public_tls_valid": true,
+        "attempts": 1,
+        "public_redirect": null
+      },
+      {
+        "hostname": "origin.giftdock.date",
+        "status": 403,
+        "expected": 403,
+        "passed": true,
+        "public_tls_valid": true,
+        "attempts": 1,
+        "public_redirect": null
+      },
+      {
+        "hostname": "giftdock.date",
+        "status": 301,
+        "expected": 301,
+        "passed": true,
+        "public_tls_valid": true,
+        "attempts": 1,
+        "public_redirect": "https://shop.giftdock.date/"
+      },
+      {
+        "hostname": "giftdock.rayshop.bid",
+        "status": 308,
+        "expected": 308,
+        "passed": true,
+        "public_tls_valid": true,
+        "attempts": 1,
+        "public_redirect": "https://shop.giftdock.date/"
+      },
+      {
+        "hostname": "3x-ui.upit.top",
+        "status": 302,
+        "expected": 302,
+        "passed": true,
+        "public_tls_valid": true,
+        "attempts": 1,
+        "public_redirect": "[private panel path on old VPS]"
+      }
+    ],
+    "51tokens": [
+      {
+        "hostname": "lobe.upit.top",
+        "status": 200,
+        "expected": 200,
+        "passed": true,
+        "public_tls_valid": true,
+        "attempts": 1,
+        "public_redirect": null
+      },
+      {
+        "hostname": "api.upit.top",
+        "status": 200,
+        "expected": 200,
+        "passed": true,
+        "public_tls_valid": true,
+        "attempts": 1,
+        "public_redirect": null
+      },
+      {
+        "hostname": "ap1.upit.top",
+        "status": 200,
+        "expected": 200,
+        "passed": true,
+        "public_tls_valid": true,
+        "attempts": 1,
+        "public_redirect": null
+      },
+      {
+        "hostname": "api.3dbooks.top",
+        "status": 200,
+        "expected": 200,
+        "passed": true,
+        "public_tls_valid": true,
+        "attempts": 1,
+        "public_redirect": null
+      },
+      {
+        "hostname": "a2t.upit.top",
+        "status": 200,
+        "expected": 200,
+        "passed": true,
+        "public_tls_valid": true,
+        "attempts": 1,
+        "public_redirect": null
+      },
+      {
+        "hostname": "tmi.upit.top",
+        "status": 302,
+        "expected": 302,
+        "passed": true,
+        "public_tls_valid": true,
+        "attempts": 1,
+        "public_redirect": null
+      },
+      {
+        "hostname": "shop.giftdock.date",
+        "status": 200,
+        "expected": 200,
+        "passed": true,
+        "public_tls_valid": true,
+        "attempts": 1,
+        "public_redirect": null
+      },
+      {
+        "hostname": "origin.giftdock.date",
+        "status": 403,
+        "expected": 403,
+        "passed": true,
+        "public_tls_valid": true,
+        "attempts": 1,
+        "public_redirect": null
+      },
+      {
+        "hostname": "giftdock.date",
+        "status": 301,
+        "expected": 301,
+        "passed": true,
+        "public_tls_valid": true,
+        "attempts": 1,
+        "public_redirect": "https://shop.giftdock.date/"
+      },
+      {
+        "hostname": "giftdock.rayshop.bid",
+        "status": 308,
+        "expected": 308,
+        "passed": true,
+        "public_tls_valid": true,
+        "attempts": 1,
+        "public_redirect": "https://shop.giftdock.date/"
+      },
+      {
+        "hostname": "3x-ui.upit.top",
+        "status": 302,
+        "expected": 302,
+        "passed": true,
+        "public_tls_valid": true,
+        "attempts": 1,
+        "public_redirect": "[private panel path on old VPS]"
+      }
+    ]
+  }
+}

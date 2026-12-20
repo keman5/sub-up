@@ -1,0 +1,116 @@
+name: lobehub
+services:
+  lobe:
+    image: lobehub/lobehub:2.3.6@sha256:ee4de4f98980d17224bdb750f122cbe514b5c0bb9a8f6e9169c601b1fd1c0298
+    ports: ["127.0.0.1:13210:3210"]
+    restart: unless-stopped
+    mem_limit: 1050m
+    environment:
+      APP_URL: ${APP_URL}
+      INTERNAL_APP_URL: http://localhost:3210
+      AUTH_SECRET: ${AUTH_SECRET}
+      KEY_VAULTS_SECRET: ${KEY_VAULTS_SECRET}
+      DATABASE_URL: postgresql://postgres:${POSTGRES_PASSWORD}@postgresql:5432/lobechat
+      NODE_OPTIONS: --max-old-space-size=768
+      REDIS_URL: redis://redis:6379
+      REDIS_PREFIX: lobechat
+      S3_ENDPOINT: ${S3_ENDPOINT}
+      S3_INTERNAL_ENDPOINT: http://rustfs:9000
+      S3_BUCKET: lobe
+      S3_ENABLE_PATH_STYLE: "1"
+      S3_SET_ACL: "0"
+      S3_ACCESS_KEY: ${RUSTFS_ACCESS_KEY}
+      S3_ACCESS_KEY_ID: ${RUSTFS_ACCESS_KEY}
+      S3_SECRET_ACCESS_KEY: ${RUSTFS_SECRET_KEY}
+      LLM_VISION_IMAGE_USE_BASE64: "1"
+      ENABLE_AGENT_GATEWAY: "1"
+      AGENT_GATEWAY_URL: ${AGENT_GATEWAY_URL}
+      AGENT_GATEWAY_INTERNAL_URL: http://gateway:8787
+      AGENT_GATEWAY_SERVICE_TOKEN: ${GATEWAY_SERVICE_TOKEN}
+      DEVICE_GATEWAY_URL: http://gateway:8788
+      DEVICE_GATEWAY_PUBLIC_URL: ${DEVICE_GATEWAY_PUBLIC_URL}
+      DEVICE_GATEWAY_SERVICE_TOKEN: ${GATEWAY_SERVICE_TOKEN}
+      JWKS_KEY: ${JWKS_KEY}
+    depends_on:
+      postgresql: {condition: service_healthy}
+      redis: {condition: service_healthy}
+      rustfs-init: {condition: service_completed_successfully}
+      gateway: {condition: service_started}
+
+  gateway:
+    image: ghcr.io/lobehub/lobehub-gateway:0.5.0@sha256:63647fd8f97407dafd344dd08b509ff74a033b23292cf1d451d804cb09d35759
+    ports: ["127.0.0.1:18787:8787", "127.0.0.1:18788:8788"]
+    volumes: ["${LOBE_GATEWAY_BINARY:?Missing gateway binary}:/usr/local/bin/gateway:ro"]
+    restart: unless-stopped
+    mem_limit: 128m
+    environment:
+      SERVICE_TOKEN: ${GATEWAY_SERVICE_TOKEN}
+      JWKS_PUBLIC_KEY: ${JWKS_PUBLIC_KEY}
+      LOBE_API_BASE_URL: http://lobe:3210
+
+  postgresql:
+    image: paradedb/paradedb:latest-pg17@sha256:8e5483653e2af1b904428dd025e4ac9564c01a4e10d3af196e73537f8cb94c3f
+    restart: unless-stopped
+    mem_limit: 384m
+    command: [postgres, -c, "shared_preload_libraries=pg_search,pg_cron,pg_stat_statements", -c, "shared_buffers=64MB"]
+    environment:
+      POSTGRES_DB: lobechat
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes: ["postgres-data:/var/lib/postgresql/data"]
+    healthcheck:
+      test: [CMD, pg_isready, -U, postgres, -h, 127.0.0.1]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 60s
+
+  redis:
+    image: redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+    restart: unless-stopped
+    mem_limit: 96m
+    command: [redis-server, --appendonly, "yes", --maxmemory, 48mb]
+    volumes: ["redis-data:/data"]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  rustfs:
+    image: rustfs/rustfs@sha256:69bd3c4d8d79b74723bfd68c9fbd9085155d4d4b44a5a136d87502f3075cc68c
+    ports: ["127.0.0.1:19000:9000"]
+    restart: unless-stopped
+    mem_limit: 320m
+    environment:
+      RUSTFS_CONSOLE_ENABLE: "false"
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY}
+    volumes: ["rustfs-data:/data"]
+    healthcheck:
+      test: [CMD-SHELL, "wget -qO- http://127.0.0.1:9000/health >/dev/null"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  rustfs-init:
+    image: rustfs/rc@sha256:3c080aff53f0d3b06554fd08711d05c80be40bd7e56001874d7df5e18d5ec88a
+    mem_limit: 128m
+    depends_on:
+      rustfs: {condition: service_healthy}
+    environment:
+      RUSTFS_ACCESS_KEY: ${RUSTFS_ACCESS_KEY}
+      RUSTFS_SECRET_KEY: ${RUSTFS_SECRET_KEY}
+      APP_URL: ${APP_URL}
+    entrypoint: [/bin/sh, -ec]
+    command:
+      - |
+        rc alias set rustfs http://rustfs:9000 "$$RUSTFS_ACCESS_KEY" "$$RUSTFS_SECRET_KEY"
+        rc mb rustfs/lobe --ignore-existing
+        rc anonymous set private rustfs/lobe
+        printf '%s\n' "<CORSConfiguration><CORSRule><AllowedOrigin>$$APP_URL</AllowedOrigin><AllowedMethod>GET</AllowedMethod><AllowedMethod>PUT</AllowedMethod><AllowedMethod>HEAD</AllowedMethod><AllowedHeader>*</AllowedHeader><ExposeHeader>ETag</ExposeHeader><MaxAgeSeconds>3600</MaxAgeSeconds></CORSRule></CORSConfiguration>" |
+          rc bucket cors set rustfs/lobe -
+
+volumes:
+  postgres-data:
+  redis-data:
+  rustfs-data:

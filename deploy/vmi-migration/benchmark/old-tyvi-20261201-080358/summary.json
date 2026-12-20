@@ -1,0 +1,63 @@
+{
+  "duration_s": 305.45,
+  "interface": "en1",
+  "server": "tyvi native Xray; no vmi forwarding",
+  "temporary_ports": [
+    31984,
+    31985
+  ],
+  "cleanup_requested": true,
+  "cleanup_verified": true,
+  "rounds_per_metric": 31,
+  "interval_s": 10,
+  "https_target": "https://www.gstatic.com/generate_204",
+  "download_target": "https://proof.ovh.net/files/10Mb.dat",
+  "download_range": "0-5242879",
+  "download_bytes_per_sample": 5242880,
+  "routes": {
+    "tyvi-native-ws": {
+      "https": {
+        "count": 31,
+        "min": 953.1,
+        "median": 1003.4,
+        "mean": 1033.07,
+        "p95": 1131.26,
+        "max": 1155.12,
+        "attempts": 31,
+        "incomplete": 0
+      },
+      "download": {
+        "count": 31,
+        "min": 7.66,
+        "median": 10.98,
+        "mean": 10.54,
+        "p95": 11.4,
+        "max": 11.77,
+        "attempts": 31,
+        "incomplete": 0
+      }
+    },
+    "tyvi-native-reality": {
+      "https": {
+        "count": 31,
+        "min": 954.52,
+        "median": 1046.3,
+        "mean": 1103.63,
+        "p95": 1396.18,
+        "max": 2299.96,
+        "attempts": 31,
+        "incomplete": 0
+      },
+      "download": {
+        "count": 31,
+        "min": 8.52,
+        "median": 10.71,
+        "mean": 10.5,
+        "p95": 11.9,
+        "max": 12.18,
+        "attempts": 31,
+        "incomplete": 0
+      }
+    }
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "checked_after_dns_change": true,
+  "panel_origin": "https://tmi.upit.top",
+  "node_address": "77.216.157.56",
+  "panel_login": true,
+  "subscription_origins_https": true,
+  "published_subscribers": 4,
+  "hidden_only_subscribers": 0,
+  "node_links_checked": 5,
+  "json_subscription_enabled": false,
+  "public_https_verified": true
+}
