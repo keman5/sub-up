@@ -2535,6 +2535,52 @@ npx --yes pnpm@9.15.9 --dir frontend run typecheck
 
 - 搜索 `wsForwardModel`、`compositePoolAttemptPolicyApplies`、`TARGETS`、`UPIT_HOST` 与 `DEPLOY_SUDO`；核对回退后的实际选号模型、复合池策略、四站主机和逐站备份与健康门禁，再运行上述测试及完整验证。仅在上游完整覆盖相同行为且四站实测通过后，才能移除对应本地实现。
 
+### 2026-12-21: 自动记录本地改动
+
+**自动记录：**
+
+- 本条由 pre-commit 护栏根据本次 staged 文件自动生成。
+- 提交后请补充业务目的、验证结果和同步官方后的复查方式；不要长期保留空泛记录。
+
+**涉及文件：**
+
+- `backend/cmd/server/wire_gen_test.go`
+- `backend/internal/handler/dto/subscription_notes_test.go`
+- `backend/internal/handler/openai_chat_completions.go`
+- `backend/internal/handler/openai_embeddings.go`
+- `backend/internal/handler/openai_gateway_handler.go`
+- `backend/internal/handler/openai_gateway_handler_test.go`
+- `backend/internal/handler/openai_images.go`
+- `backend/internal/handler/openai_quota_fallback_media_test.go`
+- `backend/internal/handler/openai_ws_quota_forward_model_test.go`
+- `backend/internal/handler/security_audit_helper.go`
+- `backend/internal/repository/usage_log_first_token_integration_test.go`
+- `backend/internal/repository/usage_log_repo_dashboard.go`
+- `backend/internal/repository/usage_log_repo_presentation.go`
+- `backend/internal/repository/usage_log_repo_stats.go`
+- `backend/internal/server/routes/gateway_video_read_test.go`
+- `backend/internal/service/gateway_anthropic_apikey_passthrough_test.go`
+- `docs/fork-maintenance/2026-12.md`
+- `frontend/src/components/account/__tests__/AccountStatusIndicator.spec.ts`
+- `frontend/src/views/admin/GroupSharedConfigSections.vue`
+- `frontend/src/views/admin/__tests__/GroupSharedConfigSections.videoPricing.spec.ts`
+- `frontend/src/views/admin/__tests__/SubscriptionsView.recentUsers.spec.ts`
+- `frontend/src/views/admin/__tests__/SubscriptionsView.sync.spec.ts`
+- `frontend/src/views/admin/__tests__/SubscriptionsView.totalProgress.spec.ts`
+- `frontend/src/views/admin/__tests__/SubscriptionsView.userUsageLink.spec.ts`
+- `frontend/src/views/admin/__tests__/UsersView.spec.ts`
+- `tools/fork-maintenance/fork_maintenance_test.py`
+
+**验证：**
+
+```bash
+TODO: 填写验证命令
+```
+
+**同步官方后的复查：**
+
+- TODO: 说明搜索什么、跑什么测试、什么情况下可以删除本地补丁。
+
 ## 同步官方版本后的复查流程
 
 1. 记录当前 fork 状态：

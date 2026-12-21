@@ -121,6 +121,7 @@ func TestProvideCleanup_WithMinimalDependencies_NoPanic(t *testing.T) {
 
 	require.NotPanics(t, func() {
 		cleanup()
+		cleanup() // idempotent across drain + final cleanup
 	})
 	calls := quotaRepo.calls.Load()
 	require.Never(t, func() bool { return quotaRepo.calls.Load() != calls }, 30*time.Millisecond, time.Millisecond)
@@ -154,8 +155,8 @@ func TestGeneratedWireConnectsOpenAIQuotaRefresh(t *testing.T) {
 			}
 		}
 		if call, ok := node.(*ast.CallExpr); ok {
-			if name, ok := call.Fun.(*ast.Ident); ok && name.Name == "provideCleanup" {
-				cleanupArgs = call.Args
+			if name, ok := call.Fun.(*ast.Ident); ok && name.Name == "provideAppLifecycle" {
+				cleanupArgs = append(cleanupArgs, call.Args...)
 			}
 		}
 		return true

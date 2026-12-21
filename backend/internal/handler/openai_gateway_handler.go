@@ -226,6 +226,13 @@ func shouldReportOpenAIWSProxyAccountFailure(err error) bool {
 		!errors.Is(err, service.ErrResponsesWSBridgeHistoryLimit) && !service.IsOpenAIWSSessionPreemptedError(err)
 }
 
+// shouldReportOpenAIHTTPAccountFailure excludes deterministic client request
+// errors and account-neutral rejections so malformed or policy-blocked requests
+// do not inflate healthy accounts' scheduler error rates.
+func shouldReportOpenAIHTTPAccountFailure(c *gin.Context, err error) bool {
+	return err != nil && !shouldSkipOpenAIAccountFailureReport(c, err)
+}
+
 // openAIWSIngressEndedByClient reports whether a finished ingress WebSocket turn
 // ended the way a healthy client ends one, rather than through an upstream or
 // account fault.
@@ -833,6 +840,10 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 		h.handleStreamingAwareError(c, http.StatusForbidden, "permission_error", service.ImageGenerationPermissionMessage(), streamStarted)
 		return
 	}
+	if decision := h.checkQuotaFallbackSecurityAudit(c, reqLog, apiKey, subject, service.ContentModerationProtocolOpenAIResponses, reqModel, body, "http"); decision != nil && !decision.AllowNextStage {
+		h.openAISecurityAuditError(c, decision)
+		return
+	}
 	if finalImageIntent && !imageIntent {
 		release, acquired := h.acquireImageGenerationSlot(c, streamStarted)
 		if !acquired {
@@ -1435,7 +1446,7 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 					reqLog.Warn("openai.upstream_failover_switching", failoverSwitchFields...)
 					continue
 				}
-				if !shouldSkipOpenAIAccountFailureReport(c, err) {
+				if shouldReportOpenAIHTTPAccountFailure(c, err) {
 					h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, forwardModel, requireCompact, result), false, nil, err)
 				}
 				upstreamErrorAlreadyCommunicated := openAIForwardErrorAlreadyCommunicated(c, writerSizeBeforeForward, err)
@@ -1482,7 +1493,7 @@ func shouldSkipOpenAIAccountFailureReport(c *gin.Context, err error) bool {
 	if err == nil {
 		return false
 	}
-	if service.HasOpsClientBusinessLimited(c) || openaivideo.IsAccountNeutralError(err) || service.IsReasoningEffortPolicyDenied(err) {
+	if service.IsOpsRequestScopedError(c) || service.HasOpsClientBusinessLimited(c) || openaivideo.IsAccountNeutralError(err) || service.IsReasoningEffortPolicyDenied(err) {
 		return true
 	}
 	var fastBlocked *service.OpenAIFastBlockedError
@@ -1744,7 +1755,15 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 	if !billingOK {
 		return
 	}
+	if !allowOpenAICompatibleMessagesDispatch(c, apiKey) {
+		h.anthropicStreamingAwareError(c, http.StatusForbidden, "permission_error", "This group does not allow /v1/messages dispatch", streamStarted)
+		return
+	}
 	reqModel, body = applyGroupModelPolicyToBody(apiKey.Group, reqModel, body)
+	if decision := h.checkQuotaFallbackSecurityAudit(c, reqLog, apiKey, subject, service.ContentModerationProtocolAnthropicMessages, reqModel, body, "http"); decision != nil && !decision.AllowNextStage {
+		h.anthropicSecurityAuditError(c, decision)
+		return
+	}
 	bindOpenAIReasoningEffortPolicyForMessagesRequest(c, apiKey, body)
 	preferredMappedModel := resolveOpenAIMessagesDispatchMappedModel(c, apiKey, reqModel)
 	channelMappingMsg, _ := h.gatewayService.ResolveChannelMappingAndRestrict(c.Request.Context(), apiKey.GroupID, reqModel)
@@ -2094,7 +2113,9 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 					submitMessagesUsage(result)
 					return
 				}
-				h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, currentRoutingModel, false, result), false, nil, err)
+				if shouldReportOpenAIHTTPAccountFailure(c, err) {
+					h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, currentRoutingModel, false, result), false, nil, err)
+				}
 				wroteFallback := h.ensureAnthropicErrorResponse(c, streamStarted)
 				reqLog.Warn("openai_messages.forward_failed",
 					zap.Int64("account_id", account.ID),
@@ -3495,11 +3516,6 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	if apiKey.GroupID != nil {
 		originalGroupID = *apiKey.GroupID
 	}
-	requestPlatform := openAICompatibleRequestPlatform(ctx, apiKey)
-	requiredTransport := service.OpenAIUpstreamTransportResponsesWebsocketV2Ingress
-	if requestPlatform == service.PlatformGrok {
-		requiredTransport = service.OpenAIUpstreamTransportHTTPSSE
-	}
 	billingOK := false
 	subscription, apiKey, billingOK = h.enforceBillingEligibilityWithFallback(
 		c, apiKey, subscription, reqLog, nil, false,
@@ -3553,9 +3569,14 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 		closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, service.ImageGenerationPermissionMessage())
 		return
 	}
+	if decision := h.checkQuotaFallbackSecurityAudit(c, reqLog, apiKey, subject, service.ContentModerationProtocolOpenAIResponses, reqModel, firstMessage, "first_turn"); decision != nil && !decision.AllowNextStage {
+		writeSecurityAuditWSError(ctx, wsConn, decision)
+		closeOpenAIClientWS(wsConn, securityAuditWSCloseStatus(decision), securityAuditWSCloseReason(decision))
+		return
+	}
 	ctx = c.Request.Context()
-	requestPlatform = openAICompatibleRequestPlatform(ctx, apiKey)
-	requiredTransport = service.OpenAIUpstreamTransportResponsesWebsocketV2Ingress
+	requestPlatform := openAICompatibleRequestPlatform(ctx, apiKey)
+	requiredTransport := service.OpenAIUpstreamTransportResponsesWebsocketV2Ingress
 	if requestPlatform == service.PlatformGrok {
 		requiredTransport = service.OpenAIUpstreamTransportHTTPSSE
 	}

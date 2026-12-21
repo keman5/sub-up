@@ -55,6 +55,27 @@ describe('subscription sync controls', () => {
       return Promise.resolve({ data: state })
     })
   })
+  it.each([
+    ['daily', { daily: true, weekly: false, monthly: false }],
+    ['weekly', { daily: false, weekly: true, monthly: false }],
+    ['monthly', { daily: false, weekly: false, monthly: true }],
+    ['all', { daily: true, weekly: true, monthly: true }]
+  ])('resets only the selected %s quota and restores the default', async (scope, expected) => {
+    mocks.resetQuota.mockResolvedValue({})
+    const wrapper = render()
+    await flushPromises()
+    const openReset = () => wrapper.findAll('button').find(button => button.text() === 'admin.subscriptions.resetQuota')!
+    await openReset().trigger('click')
+    let dialog = wrapper.get('[data-reset-dialog]')
+    await dialog.get(`input[value="${scope}"]`).setValue()
+    await dialog.findAll('button').find(button => button.text() === 'admin.subscriptions.resetQuota')!.trigger('click')
+    await flushPromises()
+    expect(mocks.resetQuota).toHaveBeenCalledWith(9, expected)
+    await openReset().trigger('click')
+    dialog = wrapper.get('[data-reset-dialog]')
+    expect((dialog.get('input[value="daily"]').element as HTMLInputElement).checked).toBe(true)
+    wrapper.unmount()
+  })
   it('submits both operations using the subscription ID', async () => {
     const wrapper = render()
     await flushPromises()

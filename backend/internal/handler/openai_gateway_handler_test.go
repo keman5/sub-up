@@ -19,6 +19,7 @@ import (
 	pkghttputil "github.com/Wei-Shaw/sub2api/internal/pkg/httputil"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
+	"github.com/Wei-Shaw/sub2api/internal/securityaudit"
 	"github.com/Wei-Shaw/sub2api/internal/server/middleware"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	coderws "github.com/coder/websocket"
@@ -2187,6 +2188,8 @@ func TestOpenAIWSNativeCompactionPreservedAcrossFailover(t *testing.T) {
 type openAIResponsesWSUsageLogCase struct {
 	simpleModeRejectAtRead int64
 	compositeResolver      *service.CompositeRouteResolver
+	securityAudit          *securityaudit.Coordinator
+	expectAuditErrorFrame  bool
 	accountPlatform        string
 	closeReason            string
 	closeStatus            coderws.StatusCode
@@ -3417,12 +3420,13 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 		},
 	}
 	h := &OpenAIGatewayHandler{
-		cfg:                 cfg,
-		compositeResolver:   tc.compositeResolver,
-		gatewayService:      gatewaySvc,
-		billingCacheService: billingCacheSvc,
-		apiKeyService:       &service.APIKeyService{},
-		concurrencyHelper:   NewConcurrencyHelper(service.NewConcurrencyService(cache), SSEPingFormatNone, time.Second),
+		cfg:                      cfg,
+		compositeResolver:        tc.compositeResolver,
+		securityAuditCoordinator: tc.securityAudit,
+		gatewayService:           gatewaySvc,
+		billingCacheService:      billingCacheSvc,
+		apiKeyService:            &service.APIKeyService{},
+		concurrencyHelper:        NewConcurrencyHelper(service.NewConcurrencyService(cache), SSEPingFormatNone, time.Second),
 	}
 	if tc.fallbackGroup != nil {
 		h.subscriptionService = service.NewSubscriptionService(fallbackGroups, fallbackSubs, billingCacheSvc, nil, cfg)
@@ -3490,6 +3494,11 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 	}
 	if tc.firstFrameCloseExpected {
 		readCtx, cancelRead := context.WithTimeout(context.Background(), 3*time.Second)
+		if tc.expectAuditErrorFrame {
+			_, frame, err := clientConn.Read(readCtx)
+			require.NoError(t, err)
+			require.Contains(t, string(frame), securityaudit.ErrorCodeBlocked)
+		}
 		_, _, readErr := clientConn.Read(readCtx)
 		cancelRead()
 		require.Error(t, readErr, "first frame should have been rejected with a close")

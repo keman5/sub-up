@@ -65,6 +65,18 @@ func (h *OpenAIGatewayHandler) checkSecurityAuditStage(c *gin.Context, reqLog *z
 	return runSecurityAudit(c, reqLog, h.securityAuditCoordinator, h.contentModerationService, apiKey, subject, protocol, model, body, stage)
 }
 
+func (h *OpenAIGatewayHandler) checkQuotaFallbackSecurityAudit(c *gin.Context, reqLog *zap.Logger, apiKey *service.APIKey, subject middleware2.AuthSubject, protocol, model string, body []byte, stage string) *securityaudit.Decision {
+	if changed, _ := c.Get(quotaFallbackChangedGroupKey); changed != true {
+		return nil
+	}
+	if isSecurityAuditWebSocketStage(stage) {
+		c.Set(securityAuditWSDedupeContextKey, nil)
+	} else {
+		c.Set(securityAuditCompletedContextKey, false)
+	}
+	return h.checkSecurityAuditStage(c, reqLog, apiKey, subject, protocol, model, body, stage)
+}
+
 func runSecurityAudit(c *gin.Context, reqLog *zap.Logger, coordinator *securityaudit.Coordinator, legacy *service.ContentModerationService, apiKey *service.APIKey, subject middleware2.AuthSubject, protocol, model string, body []byte, stage string) *securityaudit.Decision {
 	if c == nil || c.Request == nil {
 		return nil

@@ -1656,7 +1656,8 @@ func TestGatewayVideoReadCompositeDeleteBypassDoesNotBreakCustomVoicesAndInfligh
 		req2.Header.Set("Content-Type", "application/json")
 		h.router.ServeHTTP(w2, req2)
 		require.Equal(t, http.StatusForbidden, w2.Code, "second concurrent video_read should be rejected by multi-turn reservation: %s", w2.Body.String())
-		require.Contains(t, w2.Body.String(), "insufficient balance")
+		require.Contains(t, w2.Body.String(), `"type":"billing_error"`)
+		require.Contains(t, w2.Body.String(), "balance is insufficient")
 
 		close(releaseTurn1)
 		w1 := <-done1

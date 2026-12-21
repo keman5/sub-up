@@ -114,8 +114,6 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 	setOpsRequestContext(c, clientRequestModel, parsed.Stream)
 	setOpsEndpointContext(c, "", int16(service.RequestTypeFromLegacy(parsed.Stream, false)))
 
-	channelMapping, _ := h.gatewayService.ResolveChannelMappingAndRestrict(c.Request.Context(), apiKey.GroupID, routingModel)
-
 	if h.errorPassthroughService != nil {
 		service.BindErrorPassthroughService(c, h.errorPassthroughService)
 	}
@@ -133,15 +131,29 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 		defer userReleaseFunc()
 	}
 
-	if err := h.billingCacheService.CheckBillingEligibility(c.Request.Context(), apiKey.User, apiKey, apiKey.Group, subscription, service.QuotaPlatform(c.Request.Context(), apiKey)); err != nil {
-		reqLog.Info("openai.images.billing_eligibility_check_failed", zap.Error(err))
-		status, code, message, retryAfter := billingErrorDetails(err)
-		if retryAfter > 0 {
-			c.Header("Retry-After", strconv.Itoa(retryAfter))
-		}
-		h.handleStreamingAwareError(c, status, code, message, streamStarted)
+	var billingOK bool
+	subscription, apiKey, billingOK = h.enforceBillingEligibilityWithFallback(c, apiKey, subscription, reqLog, nil, streamStarted, h.handleStreamingAwareError)
+	if !billingOK {
 		return
 	}
+	// Image edits may be multipart; resolve the model without rewriting the body.
+	routingModel, _, billingOK = h.resolveCompositeQuotaFallback(c, apiKey, routingModel, nil, service.CompositeRouteEndpointImages, streamStarted, h.handleStreamingAwareError)
+	if !billingOK {
+		return
+	}
+	if !compositeTargetPlatformAllowed(c, apiKey, routingModel, service.PlatformOpenAI) {
+		h.handleStreamingAwareError(c, http.StatusBadRequest, "invalid_request_error", "Model is not supported by this OpenAI-compatible endpoint for composite groups", streamStarted)
+		return
+	}
+	if !service.GroupAllowsImageGeneration(apiKey.Group) {
+		h.handleStreamingAwareError(c, http.StatusForbidden, "permission_error", service.ImageGenerationPermissionMessage(), streamStarted)
+		return
+	}
+	if decision := h.checkQuotaFallbackSecurityAudit(c, reqLog, apiKey, subject, service.ContentModerationProtocolOpenAIImages, routingModel, parsed.ModerationBody(), "http"); decision != nil && !decision.AllowNextStage {
+		h.openAISecurityAuditError(c, decision)
+		return
+	}
+	channelMapping, _ := h.gatewayService.ResolveChannelMappingAndRestrict(c.Request.Context(), apiKey.GroupID, routingModel)
 
 	// 余额模式在途预留（与计费同口径估算；计费任务扣减余额缓存后才释放）。
 	inflightDone, inflightErr := reserveInflightBalance(c, h.billingCacheService, h.gatewayService, apiKey, subscription, service.InflightEstimateRequest{Model: routingModel, BodyBytes: len(body), Kind: service.InflightEstimateImage, Units: parsed.N})

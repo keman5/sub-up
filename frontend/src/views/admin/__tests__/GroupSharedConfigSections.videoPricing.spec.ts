@@ -124,6 +124,7 @@ describe("GroupSharedConfigSections video pricing", () => {
       image_price_1k: null,
       image_price_2k: null,
       image_price_4k: null,
+      image_price_8k: null,
       video_rate_independent: false,
       video_rate_multiplier: 1,
       video_price_480p: null,
@@ -151,6 +152,7 @@ describe("GroupSharedConfigSections video pricing", () => {
     await wrapper.get('[data-testid="image-price-1k"]').setValue("0.11");
     await wrapper.get('[data-testid="image-price-2k"]').setValue("0.22");
     await wrapper.get('[data-testid="image-price-4k"]').setValue("0.44");
+    await wrapper.get('[data-testid="image-price-8k"]').setValue("0.88");
     await wrapper.get('[data-testid="allow-batch-image-generation"]').setValue(true);
 
     expect(form).toMatchObject({
@@ -161,6 +163,7 @@ describe("GroupSharedConfigSections video pricing", () => {
       image_price_1k: 0.11,
       image_price_2k: 0.22,
       image_price_4k: 0.44,
+      image_price_8k: 0.88,
     });
   });
 });

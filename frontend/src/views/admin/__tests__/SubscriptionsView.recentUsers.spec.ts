@@ -4,11 +4,11 @@ import { createI18n } from 'vue-i18n'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import SubscriptionsView from '../SubscriptionsView.vue'
 
-const mocks = vi.hoisted(() => ({ users: vi.fn() }))
+const mocks = vi.hoisted(() => ({ users: vi.fn(), searchUsers: vi.fn(), list: vi.fn() }))
 vi.mock('@/api/admin', () => ({ adminAPI: {
-  subscriptions: { list: async () => ({ items: [], total: 0, pages: 0 }) },
+  subscriptions: { list: mocks.list },
   groups: { getAll: async () => [] },
-  usage: { searchUsers: async () => [] },
+  usage: { searchUsers: mocks.searchUsers },
   users: { list: mocks.users }
 } }))
 
@@ -26,7 +26,8 @@ const open = async () => {
       EmptyState: { emits: ['action'], template: '<button data-empty-assign @click="$emit(\'action\')">assign empty</button>' },
       BaseDialog: { props: ['show'], template: '<section v-if="show"><slot/><slot name="footer"/></section>' },
       ConfirmDialog: true, Pagination: true, Select: true, Icon: true, RouterLink: true,
-      SearchSuggestInput: true, BulkSubscriptionActionDialog: true
+      SearchSuggestInput: { name: 'SearchSuggestInput', props: ['suggestions'], emits: ['search', 'select', 'clear'], template: '<div />' },
+      BulkSubscriptionActionDialog: true
     }
   } })
   await flushPromises()
@@ -37,11 +38,49 @@ const open = async () => {
 describe('subscription assignment recent users on the real page', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
+    localStorage.removeItem('subscription-user-column-mode')
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-11-10T12:00:00Z'))
     mocks.users.mockReset()
+    mocks.searchUsers.mockReset().mockResolvedValue([])
+    mocks.list.mockReset().mockResolvedValue({ items: [], total: 0, pages: 0 })
   })
   afterEach(() => { wrapper?.unmount(); vi.useRealTimers() })
+
+  it('searches, selects, and clears the toolbar user filter', async () => {
+    const selected = user(9, '2020-01-01T00:00:00Z')
+    mocks.users.mockResolvedValue({ items: [], pages: 1 })
+    mocks.searchUsers.mockResolvedValue([selected])
+    await open()
+    const filter = wrapper.findComponent({ name: 'SearchSuggestInput' })
+    filter.vm.$emit('search', 'user9')
+    await vi.advanceTimersByTimeAsync(300)
+    await flushPromises()
+    expect(mocks.searchUsers).toHaveBeenCalledWith('user9')
+    filter.vm.$emit('select', { id: selected.id, primaryText: selected.email, value: selected })
+    await flushPromises()
+    expect(mocks.list.mock.lastCall?.[2].user_id).toBe(9)
+    filter.vm.$emit('clear')
+    await flushPromises()
+    expect(mocks.list.mock.lastCall?.[2].user_id).toBeUndefined()
+  })
+
+  it('persists the selected user column and opens the guide', async () => {
+    mocks.users.mockResolvedValue({ items: [], pages: 1 })
+    await open()
+    await wrapper.findAll('button').find(button => button.text() === 'common.cancel')!.trigger('click')
+    await wrapper.get('button[title="admin.users.columnSettings"]').trigger('click')
+    await wrapper.findAll('button').find(button => button.text() === 'admin.users.columns.username')!.trigger('click')
+    expect(localStorage.getItem('subscription-user-column-mode')).toBe('username')
+    await wrapper.get('button[title="admin.subscriptions.guide.showGuide"]').trigger('click')
+    expect(document.body.textContent).toContain('admin.subscriptions.guide.title')
+    wrapper.unmount()
+    await open()
+    await wrapper.findAll('button').find(button => button.text() === 'common.cancel')!.trigger('click')
+    await wrapper.get('button[title="admin.users.columnSettings"]').trigger('click')
+    const username = wrapper.findAll('button').find(button => button.text() === 'admin.users.columns.username')!
+    expect(username.find('icon-stub[name="check"]').exists()).toBe(true)
+  })
 
   it('loads recent users across API pages, keeps the exact 48h boundary, and displays notes', async () => {
     mocks.users

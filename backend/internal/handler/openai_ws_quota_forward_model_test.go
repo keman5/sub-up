@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/Wei-Shaw/sub2api/internal/securityaudit"
 	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
@@ -90,5 +91,17 @@ func TestWebSocketQuotaFallbackHonorsDestinationImagePermission(t *testing.T) {
 		firstPayload: `{"type":"response.create","model":"gpt-5.5","input":"hello","tools":[{"type":"image_generation"}]}`,
 		group:        source, fallbackGroup: destination,
 		firstFrameCloseExpected: true, closeReason: service.ImageGenerationPermissionMessage(),
+	})
+}
+
+func TestWebSocketQuotaFallbackChecksDestinationAudit(t *testing.T) {
+	sourceID, destinationID := int64(4201), int64(4202)
+	source := &service.Group{ID: sourceID, Status: service.StatusActive, Platform: service.PlatformOpenAI, Hydrated: true, SubscriptionType: service.SubscriptionTypeSubscription, DailyLimitUSD: ptrFloat64(10), QuotaFallbackGroupID: &destinationID}
+	destination := &service.Group{ID: destinationID, Status: service.StatusActive, Platform: service.PlatformOpenAI, Hydrated: true, SubscriptionType: service.SubscriptionTypeSubscription, DailyLimitUSD: ptrFloat64(100)}
+	runOpenAIResponsesWebSocketUsageLogCase(t, openAIResponsesWSUsageLogCase{
+		firstPayload: `{"type":"response.create","model":"gpt-5.5","input":"hello"}`,
+		group:        source, fallbackGroup: destination,
+		securityAudit:           securityaudit.NewCoordinator(nil, &fallbackGroupAuditEngine{blockedGroup: destinationID}),
+		firstFrameCloseExpected: true, expectAuditErrorFrame: true, closeStatus: 4403, closeReason: securityaudit.ErrorCodeBlocked,
 	})
 }

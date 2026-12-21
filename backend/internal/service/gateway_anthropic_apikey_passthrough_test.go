@@ -1164,6 +1164,25 @@ func TestGatewayService_AnthropicAPIKeyPassthrough_RewritesClientUsageForPresent
 	require.Contains(t, body, `"cache_read_input_tokens":200`)
 }
 
+func TestGatewayService_AnthropicAPIKeyPassthrough_PreservesPresentationAndPublicModel(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	svc := &GatewayService{cfg: &config.Config{Gateway: config.GatewayConfig{MaxLineSize: defaultMaxLineSize}}, rateLimitService: &RateLimitService{}}
+	resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": []string{"text/event-stream"}}, Body: io.NopCloser(strings.NewReader(strings.Join([]string{
+		`event: message_start`,
+		`data: {"type":"message_start","message":{"model":"upstream-model","usage":{"input_tokens":1200,"output_tokens":0}}}`,
+		"", `event: message_stop`, `data: {"type":"message_stop"}`, "",
+	}, "\n")))}
+	ctx := WithCompositeRouteDecision(context.Background(), CompositeRouteDecision{Matched: true, PublicModel: "public-model", UpstreamModel: "upstream-model"})
+	result, err := svc.handleStreamingResponseAnthropicAPIKeyPassthrough(ctx, resp, c, &Account{ID: 1}, time.Now(), "upstream-model")
+	require.NoError(t, err)
+	require.Equal(t, 1200, result.usage.InputTokens)
+	require.Contains(t, rec.Body.String(), `"model":"public-model"`)
+	require.Contains(t, rec.Body.String(), `"input_tokens":2400`)
+}
+
 func TestGatewayService_AnthropicAPIKeyPassthrough_MissingTerminalEventReturnsError(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

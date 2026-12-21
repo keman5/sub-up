@@ -240,6 +240,18 @@ describe('admin subscription users', () => {
     expect(link.props('to')).toEqual({ path: '/admin/usage', query: { user_id: 42 } })
   })
 
+  it.each([['VIP customer', true], ['   ', false]])('renders a separate user note only when nonempty: %s', async (notes, visible) => {
+    listSubscriptions.mockResolvedValue({
+      items: [{ id: 9, user_id: 42, group_id: 3, status: 'active', user: { email: 'reader@example.com', notes } }],
+      total: 1, pages: 1
+    })
+    const wrapper = mountView()
+    await flushPromises()
+    expect(wrapper.text().includes('VIP customer')).toBe(visible)
+    expect(wrapper.getComponent(RouterLinkStub).text()).toBe('reader@example.com')
+    wrapper.unmount()
+  })
+
   it('uses the user ID label for the usage link when username mode has no username', async () => {
     localStorage.setItem('subscription-user-column-mode', 'username')
     listSubscriptions.mockResolvedValue({

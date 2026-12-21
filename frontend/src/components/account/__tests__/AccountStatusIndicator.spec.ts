@@ -51,6 +51,15 @@ function makeAccount(overrides: Partial<Account>): Account {
 }
 
 describe('AccountStatusIndicator', () => {
+  it('maps legacy disabled status to the inactive label', () => {
+    const wrapper = mount(AccountStatusIndicator, {
+      props: { account: makeAccount({ status: 'disabled' as Account['status'] }) },
+      global: { stubs: { Icon: true } }
+    })
+    expect(wrapper.text()).toContain('admin.accounts.status.inactive')
+    expect(wrapper.text()).not.toContain('admin.accounts.status.disabled')
+  })
+
   it('Claude 5 系列模型限流时显示 Opus 和 Sonnet 的短别名', () => {
     const wrapper = mount(AccountStatusIndicator, {
       props: {

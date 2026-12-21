@@ -40,6 +40,19 @@ describe('subscription total progress on the real page', () => {
       expect(wrapper.get('[data-usage]').text()).toContain('$37.00')
       expect(wrapper.get('[data-usage]').text()).not.toContain('$1.00')
       expect(wrapper.get('[data-usage] .transition-all').attributes('style')).toContain('width: 37%')
+
+      let resolveOld!: (value: unknown) => void
+      mocks.progress.mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve }))
+        .mockResolvedValueOnce({ subscription_id: 9, total: { used_usd: 55, percentage: 55 } })
+      const page = wrapper.vm as unknown as { loadSubscriptions: () => Promise<void> }
+      await page.loadSubscriptions()
+      await page.loadSubscriptions()
+      await flushPromises()
+      expect(wrapper.get('[data-usage]').text()).toContain('$55.00')
+      resolveOld({ subscription_id: 9, total: { used_usd: 80, percentage: 80 } })
+      await flushPromises()
+      expect(wrapper.get('[data-usage]').text()).toContain('$55.00')
+      expect(wrapper.get('[data-usage]').text()).not.toContain('$80.00')
     } finally {
       wrapper.unmount()
     }

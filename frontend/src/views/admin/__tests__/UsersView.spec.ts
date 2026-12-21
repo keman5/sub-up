@@ -107,6 +107,8 @@ const DataTableStub = {
         <slot :name="'header-' + col.key" :column="col" />
       </template>
       <div v-for="row in data" :key="row.id">
+        <div data-test="username"><slot name="cell-username" :value="row.username" :row="row" /></div>
+        <div data-test="notes"><slot name="cell-notes" :value="row.notes" :row="row" /></div>
         <slot name="cell-last_used_at" :value="row.last_used_at" :row="row" />
         <div :data-test="'actions-' + row.id"><slot name="cell-actions" :row="row" /></div>
       </div>
@@ -207,6 +209,15 @@ describe('admin UsersView', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it('shows the username and admin note in separate columns', async () => {
+    listUsers.mockResolvedValue({ items: [createAdminUser({ notes: 'VIP customer' })], total: 1, page: 1, page_size: 20, pages: 1 })
+    const wrapper = mountBulkDeleteView()
+    await flushPromises()
+    expect(wrapper.get('[data-test="username"]').text()).toBe('scoped-user')
+    expect(wrapper.get('[data-test="notes"]').text()).toBe('VIP customer')
+    wrapper.unmount()
   })
 
   it('cancels bulk deletion without deleting or clearing selected users', async () => {

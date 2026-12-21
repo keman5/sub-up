@@ -881,9 +881,9 @@ func (r *usageLogRepository) buildAccountUsageStatsResponse(ctx context.Context,
 	if actualDaysUsed == 0 {
 		actualDaysUsed = 1
 	}
-	avgQuery := "SELECT COALESCE(AVG(duration_ms), 0) as avg_duration_ms FROM usage_logs WHERE account_id = $1 AND created_at >= $2 AND created_at < $3"
-	var avgDuration float64
-	if err := scanSingleRow(ctx, r.sql, avgQuery, []any{accountID, startTime, endTime}, &avgDuration); err != nil {
+	avgQuery := "SELECT COALESCE(AVG(duration_ms), 0) as avg_duration_ms, COALESCE(AVG(first_token_ms), 0) as avg_first_token_ms FROM usage_logs WHERE account_id = $1 AND created_at >= $2 AND created_at < $3"
+	var avgDuration, avgFirstToken float64
+	if err := scanSingleRow(ctx, r.sql, avgQuery, []any{accountID, startTime, endTime}, &avgDuration, &avgFirstToken); err != nil {
 		return nil, err
 	}
 	summary := AccountUsageSummary{
@@ -899,6 +899,7 @@ func (r *usageLogRepository) buildAccountUsageStatsResponse(ctx context.Context,
 		AvgDailyRequests:  float64(totalRequests) / float64(actualDaysUsed),
 		AvgDailyTokens:    float64(totalTokens) / float64(actualDaysUsed),
 		AvgDurationMs:     avgDuration,
+		AvgFirstTokenMs:   avgFirstToken,
 	}
 	todayStr := timezone.Now().Format("2006-01-02")
 	for i := range history {
@@ -1011,7 +1012,8 @@ func (r *usageLogRepository) fillDashboardUsageStatsFromUsageLogsForView(ctx con
 				%s AS total_cost,
 				%s AS actual_cost,
 				%s AS account_cost,
-				COALESCE(duration_ms, 0) AS duration_ms
+				COALESCE(duration_ms, 0) AS duration_ms,
+				first_token_ms
 			FROM usage_logs
 			WHERE created_at >= LEAST($1::timestamptz, $3::timestamptz)
 				AND created_at < GREATEST($2::timestamptz, $4::timestamptz)
@@ -1026,6 +1028,7 @@ func (r *usageLogRepository) fillDashboardUsageStatsFromUsageLogsForView(ctx con
 			COALESCE(SUM(actual_cost) FILTER (WHERE created_at >= $1 AND created_at < $2), 0) AS total_actual_cost,
 			COALESCE(SUM(account_cost) FILTER (WHERE created_at >= $1 AND created_at < $2), 0) AS total_account_cost,
 			COALESCE(SUM(duration_ms) FILTER (WHERE created_at >= $1 AND created_at < $2), 0) AS total_duration_ms,
+			COALESCE(AVG(first_token_ms) FILTER (WHERE created_at >= $1 AND created_at < $2), 0) AS avg_first_token_ms,
 			COUNT(*) FILTER (WHERE created_at >= $3 AND created_at < $4) AS today_requests,
 			COALESCE(SUM(input_tokens) FILTER (WHERE created_at >= $3 AND created_at < $4), 0) AS today_input_tokens,
 			COALESCE(SUM(output_tokens) FILTER (WHERE created_at >= $3 AND created_at < $4), 0) AS today_output_tokens,
@@ -1041,7 +1044,7 @@ func (r *usageLogRepository) fillDashboardUsageStatsFromUsageLogsForView(ctx con
 	var totalDurationMs int64
 	if err := scanSingleRow(ctx, r.sql, combinedStatsQuery, []any{startUTC, endUTC, todayUTC, todayEnd},
 		&stats.TotalRequests, &stats.TotalInputTokens, &stats.TotalOutputTokens, &stats.TotalCacheCreationTokens, &stats.TotalCacheReadTokens,
-		&stats.TotalCost, &stats.TotalActualCost, &stats.TotalAccountCost, &totalDurationMs,
+		&stats.TotalCost, &stats.TotalActualCost, &stats.TotalAccountCost, &totalDurationMs, &stats.AverageFirstTokenMs,
 		&stats.TodayRequests, &stats.TodayInputTokens, &stats.TodayOutputTokens, &stats.TodayCacheCreationTokens, &stats.TodayCacheReadTokens,
 		&stats.TodayCost, &stats.TodayActualCost, &stats.TodayAccountCost,
 	); err != nil {

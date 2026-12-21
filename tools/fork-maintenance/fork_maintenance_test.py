@@ -230,5 +230,29 @@ exec /bin/cp "$@"
         self.assertIn("\n\n## 同步官方版本后的复查流程\n", sorted_text)
 
 
+class ForkMaintenanceCheckDocTest(unittest.TestCase):
+    def test_staged_source_is_recorded_and_doc_is_staged(self) -> None:
+        with patch.object(fork_maintenance, "upstream_sync_in_progress", return_value=False), \
+             patch.object(fork_maintenance, "changed_files_from_index", return_value={"backend/example.go"}), \
+             patch.object(fork_maintenance, "doc_staged", return_value=False), \
+             patch.object(fork_maintenance, "append_record") as append, \
+             patch.object(fork_maintenance, "git") as git:
+            self.assertEqual(fork_maintenance.cmd_check_doc(Namespace()), 0)
+            append.assert_called_once_with(["backend/example.go"], "自动记录本地改动", auto=True)
+            git.assert_called_once_with(["add", fork_maintenance.FORK_DOC_REL])
+
+    def test_staged_doc_or_upstream_sync_does_not_append(self) -> None:
+        for syncing, staged_doc in ((False, True), (True, False)):
+            with self.subTest(syncing=syncing, staged_doc=staged_doc), \
+                 patch.object(fork_maintenance, "upstream_sync_in_progress", return_value=syncing), \
+                 patch.object(fork_maintenance, "changed_files_from_index", return_value={"backend/example.go"}), \
+                 patch.object(fork_maintenance, "doc_staged", return_value=staged_doc), \
+                 patch.object(fork_maintenance, "append_record") as append, \
+                 patch.object(fork_maintenance, "git") as git:
+                self.assertEqual(fork_maintenance.cmd_check_doc(Namespace()), 0)
+                append.assert_not_called()
+                git.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
