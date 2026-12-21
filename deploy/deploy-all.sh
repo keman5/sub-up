@@ -2,7 +2,8 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
-HOST="${HOST:-51tokens}"
+HOST="${HOST:-tvi}"
+UPIT_HOST="${UPIT_HOST:-51tokens}"
 DRY_RUN=0
 case "${1:-}" in
   --dry-run) DRY_RUN=1 ;;
@@ -11,18 +12,25 @@ case "${1:-}" in
   *) echo "Unknown option: $1" >&2; exit 2 ;;
 esac
 [[ $# -le 1 ]] || exit 2
-TARGETS=(a1 3dbooks main)
-DIRS=(/opt/sub2api-ap1-deploy /opt/sub2api-retired/sub2api-3dbooks-deploy-20260918151421 /opt/sub2api-deploy)
-SERVICES=(sub2api sub2api-3dbooks sub2api)
-PORTS=(8082 8083 8081)
-DATABASES=(sub2api_ap1 sub2api_3dbooks sub2api)
-ORIGINS=(https://ap1.upit.top https://api.3dbooks.top https://api.upit.top)
-SITES=(https://a1.upit.top https://ai.3dbooks.top https://ai.upit.top)
+TARGETS=(a1 3dbooks upit main)
+HOSTS=("$HOST" "$HOST" "$UPIT_HOST" "$HOST")
+DIRS=(/opt/sub2api-ap1-deploy /opt/sub2api-retired/sub2api-3dbooks-deploy-20260918151421 /opt/sub2api-deploy /opt/sub2api-deploy)
+SERVICES=(sub2api sub2api-3dbooks sub2api sub2api)
+PORTS=(8082 8083 8081 8081)
+DATABASES=(sub2api_ap1 sub2api_3dbooks sub2api sub2api)
+ORIGINS=(https://ap1.upit.top https://api.3dbooks.top https://sub2api.upit.top https://api.upit.top)
+SITES=(https://a1.upit.top https://ai.3dbooks.top https://sub2api.upit.top https://ai.upit.top)
+set_ssh() {
+  SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 "$1")
+  if [[ "$1" == "$HOST" ]]; then SSH+=(sudo -n); fi
+}
 log() { printf '[deploy] %s\n' "$*"; }
 if [[ "$DRY_RUN" == 1 ]]; then
   log 'Local frontend builds (main/3dbooks CPU panel off; a1 on), Go linux/amd64, Docker image; upload and docker load.'
   for i in "${!TARGETS[@]}"; do
-    log "${TARGETS[$i]}: ${DIRS[$i]} / ${SERVICES[$i]} / ${PORTS[$i]} / sub2api-frontend-${TARGETS[$i]} / ${SITES[$i]}"
+    pages="sub2api-frontend-${TARGETS[$i]}"
+    [[ "${TARGETS[$i]}" != upit ]] || pages=embedded
+    log "${TARGETS[$i]}: ${HOSTS[$i]} ${DIRS[$i]} / ${SERVICES[$i]} / ${PORTS[$i]} / $pages / ${SITES[$i]}"
   done
   log 'Health-check each backend and Pages before continuing. Retired test is excluded.'
   exit 0
@@ -30,41 +38,64 @@ fi
 for cmd in node npx go docker ssh gzip split curl python3; do
   command -v "$cmd" >/dev/null || { echo "Missing command: $cmd" >&2; exit 1; }
 done
+[[ -z "$(git status --porcelain=v1 --untracked-files=all)" ]] || { echo 'Deploy requires a clean checkout.' >&2; exit 1; }
+[[ -z "$(git ls-files -u)" ]] || { echo 'Deploy requires all merge conflicts resolved.' >&2; exit 1; }
+for marker in MERGE_HEAD REBASE_HEAD CHERRY_PICK_HEAD; do
+  ! git rev-parse -q --verify "$marker" >/dev/null || { echo "Git operation in progress: $marker" >&2; exit 1; }
+done
 PNPM=(npx --yes pnpm@9.15.9)
 # A remote Docker context would violate the local-build requirement.
 endpoint="$(docker context inspect --format '{{.Endpoints.docker.Host}}')"
 [[ "$endpoint" == unix://* && "${DOCKER_HOST:-$endpoint}" == unix://* ]] || { echo 'Use a local Docker unix socket context.' >&2; exit 1; }
 docker info >/dev/null
-SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 "$HOST")
-"${SSH[@]}" 'command -v python3 >/dev/null; docker compose version >/dev/null; docker image ls >/dev/null'
+[[ "$HOST" != "$UPIT_HOST" ]] || { echo 'The tvi and upit hosts must be distinct.' >&2; exit 1; }
+python3 deploy/check-login-agreement.py
+for host in "$HOST" "$UPIT_HOST"; do
+  set_ssh "$host"
+  "${SSH[@]}" bash -s <<'REMOTE'
+set -euo pipefail
+command -v python3 >/dev/null
+docker compose version >/dev/null
+docker image ls >/dev/null
+REMOTE
+done
 "${PNPM[@]}" dlx wrangler whoami
 work="$(mktemp -d "${TMPDIR:-/tmp}/sub2api-deploy.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 stamp="$(date +%Y%m%d%H%M%S)"
-if [[ -n "${UPLOADED_RELEASE:-}" ]]; then
-  [[ "$UPLOADED_RELEASE" =~ ^[0-9]{14}$ && -n "${PREBUILT_IMAGE:-}" ]] || exit 2
-  stamp="$UPLOADED_RELEASE"
-fi
 commit="$(git rev-parse --short HEAD)"
-image="${PREBUILT_IMAGE:-sub2api:subapi-$commit-all-$stamp}"
+if [[ -n "${UPLOADED_RELEASE:-}" ]]; then
+  [[ "$UPLOADED_RELEASE" =~ ^[0-9]{14}$ && -n "${PREBUILT_IMAGE:-}" ]] || { echo 'A resume requires a 14-digit release stamp and PREBUILT_IMAGE.' >&2; exit 2; }
+  stamp="$UPLOADED_RELEASE"
+  version_output="$(docker run --rm --network none --entrypoint /app/sub2api "$PREBUILT_IMAGE" -version 2>&1)"
+  [[ "$version_output" == *"(commit: $commit,"* ]] || { echo 'Prebuilt image commit does not match the current checkout.' >&2; exit 1; }
+  image="$PREBUILT_IMAGE"
+else
+  [[ -z "${PREBUILT_IMAGE:-}" ]] || { echo 'PREBUILT_IMAGE is only supported when resuming the same release.' >&2; exit 2; }
+  image="sub2api:subapi-$commit-all-$stamp"
+fi
 log "Build and verify release $image"
 bash deploy/build.sh "$work" "$image"
 remote="/tmp/sub2api-deploy-$stamp"
-if [[ -z "${UPLOADED_RELEASE:-}" ]]; then
 docker save "$image" | gzip -c > "$work/image.tar.gz"
 gzip -t "$work/image.tar.gz"
 mkdir "$work/chunks"
 split -b 1m "$work/image.tar.gz" "$work/chunks/chunk-"
-"${SSH[@]}" "mkdir -p '$remote'"
+for host in "$HOST" "$UPIT_HOST"; do
+set_ssh "$host"
+"${SSH[@]}" mkdir -p "$remote"
+"${SSH[@]}" bash -s -- "$remote" <<'REMOTE'
+set -euo pipefail
+rm -f "$1"/chunk-* "$1/image.tar.gz"
+REMOTE
 for chunk in "$work"/chunks/chunk-*; do
   uploaded=0
   for attempt in 1 2 3 4 5; do
-    if "${SSH[@]}" "cat > '$remote/$(basename "$chunk")'" < "$chunk"; then uploaded=1; break; fi
+    if "${SSH[@]}" tee "$remote/$(basename "$chunk")" < "$chunk" >/dev/null; then uploaded=1; break; fi
     sleep "$attempt"
   done
   [[ "$uploaded" == 1 ]] || { echo 'Upload failed; no services changed.' >&2; exit 1; }
 done
-fi
 "${SSH[@]}" bash -s -- "$remote" "$image" <<'REMOTE'
 set -euo pipefail
 cat "$1"/chunk-* > "$1/image.tar.gz"
@@ -73,8 +104,10 @@ gzip -dc "$1/image.tar.gz" | docker load
 docker image inspect "$2" >/dev/null
 rm -rf "$1"
 REMOTE
+done
 for i in "${!TARGETS[@]}"; do
   name="${TARGETS[$i]}"
+  set_ssh "${HOSTS[$i]}"
   log "Deploy $name backend"
   "${SSH[@]}" bash -s -- "${DIRS[$i]}" "${SERVICES[$i]}" "$image" "${PORTS[$i]}" "$name" "$stamp" "${DATABASES[$i]}" <<'REMOTE'
 set -euo pipefail
@@ -125,10 +158,15 @@ done
 curl -fsS --max-time 15 "http://127.0.0.1:$port/health" | python3 -c 'import json,sys; assert json.load(sys.stdin)["status"] == "ok"'
 REMOTE
   curl -fsS --retry 3 --max-time 20 "${ORIGINS[$i]}/health" | python3 -c 'import json,sys; assert json.load(sys.stdin)["status"] == "ok"'
+  python3 deploy/check-login-agreement.py "$name"
+  if [[ "$name" == upit ]]; then
+    continue
+  fi
   log "Publish $name Pages"
   node scripts/inject-pages-public-settings.mjs --settings-url "${ORIGINS[$i]}/api/v1/settings/public" --html "$work/$name/index.html"
   "${PNPM[@]}" dlx wrangler pages deploy "$work/$name" --project-name "sub2api-frontend-$name" --branch subapi
   curl -fsS --retry 5 --retry-delay 3 --max-time 20 "${SITES[$i]}/health" | python3 -c 'import json,sys; assert json.load(sys.stdin)["status"] == "ok"'
 done
-bash deploy/a1-sync-release.sh --apply
-log "All three environments and subscription sync consumer deployed: $image"
+HOST="$HOST" DEPLOY_SUDO=1 bash deploy/a1-sync-release.sh --apply
+python3 deploy/check-login-agreement.py
+log "All four environments and subscription sync consumer deployed: $image"

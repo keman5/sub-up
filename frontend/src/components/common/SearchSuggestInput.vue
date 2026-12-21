@@ -13,11 +13,11 @@
       @blur="emit('blur')"
     />
     <button
-      v-if="modelValue"
+      v-if="modelValue || forceClearButton"
       data-test="search-suggest-clear"
       type="button"
       class="absolute inset-y-0 right-2 flex items-center text-gray-400 transition-colors hover:text-gray-600 dark:hover:text-gray-300"
-      :aria-label="t('common.clear')"
+      :aria-label="clearLabel || t('common.clear')"
       @click="clearValue"
     >
       <Icon name="x" size="sm" :stroke-width="2" />
@@ -82,6 +82,8 @@ const props = withDefaults(defineProps<{
   open?: boolean
   loading?: boolean
   emptyText?: string
+  forceClearButton?: boolean
+  clearLabel?: string
 }>(), {
   placeholder: 'Search...',
   debounceMs: 300,

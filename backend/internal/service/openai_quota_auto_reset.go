@@ -295,6 +295,10 @@ func (s *OpenAIQuotaAutoResetService) evaluateAccount(ctx context.Context, accou
 
 	now := time.Now()
 	assessment := s.assessExtra(account, config, now)
+	initialTrigger := ""
+	if assessment.resetReached {
+		initialTrigger = assessment.triggerWindow
+	}
 	state := openAIAutoResetStateFromExtra(account.Extra)
 	// 达到用卡阈值本应立即查询以便用卡；但 10 分钟内已确认无卡时，重查不会改变结论，
 	// 只会让调度热路径的通知把同一账号的上游额度接口打到十几秒一次。
@@ -380,6 +384,12 @@ func (s *OpenAIQuotaAutoResetService) evaluateAccount(ctx context.Context, accou
 	if !assessment.resetReached {
 		return finalizeWithoutRedeem(assessment.triggerWindow)
 	}
+	if initialTrigger != "" && !openAIResetTriggerStillReached(initialTrigger, assessment, usage.RateLimitResetCredits, config, now) {
+		return finalizeWithoutRedeem("")
+	}
+	if initialTrigger == "expiry" {
+		assessment.triggerWindow = initialTrigger
+	}
 	if available <= 0 {
 		if latestState != nil && (latestState.Status == OpenAIAutoResetStatusResetting || latestState.Status == OpenAIAutoResetStatusSuccess) {
 			return nil
@@ -441,7 +451,12 @@ func (s *OpenAIQuotaAutoResetService) evaluateAccount(ctx context.Context, accou
 		return err
 	}
 	config = ResolveOpenAIAutoResetCreditConfig(account)
-	if !s.assessUsage(usage, account, config, now).resetReached {
+	latestAssessment := s.assessUsage(usage, account, config, now)
+	guardTrigger := assessment.triggerWindow
+	if initialTrigger != "" {
+		guardTrigger = initialTrigger
+	}
+	if !openAIResetTriggerStillReached(guardTrigger, latestAssessment, usage.RateLimitResetCredits, config, now) {
 		return nil
 	}
 	result, err := s.idempotency.Execute(ctx, IdempotencyExecuteOptions{
@@ -629,6 +644,23 @@ func joinOpenAIAutoResetWindows(fiveHour, sevenDay bool) string {
 	default:
 		return ""
 	}
+}
+
+func openAIResetTriggerStillReached(trigger string, latest openAIAutoResetAssessment, credits *OpenAIRateLimitResetCredits, config OpenAIAutoResetCreditConfig, now time.Time) bool {
+	if trigger == "expiry" {
+		return assessOpenAIResetExpiry(openAIAutoResetAssessment{}, credits, config, now).resetReached
+	}
+	if !latest.resetReached || latest.triggerWindow == "expiry" {
+		return false
+	}
+	for _, original := range strings.Split(trigger, "+") {
+		for _, current := range strings.Split(latest.triggerWindow, "+") {
+			if original != "" && original == current {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func buildOpenAIAutoResetUsageUpdates(usage *OpenAIQuotaUsage, now time.Time) map[string]any {

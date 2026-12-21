@@ -40,6 +40,34 @@ describe('UseKeyModal', () => {
     saveAsMock.mockClear()
   })
 
+  it.each([
+    ['anthropic', 'https://example.com/51Token/v1', 'https://example.com/51Token'],
+    ['antigravity', 'https://example.com/51Token/v1', 'https://example.com/51Token/antigravity'],
+    ['anthropic', 'https://example.com/token/v1', 'https://example.com/token'],
+    ['antigravity', 'https://example.com/token/v1', 'https://example.com/token/antigravity']
+  ] as const)('keeps the configured prefix without doubling v1 for %s at %s', (platform, baseUrl, expectedBase) => {
+    const wrapper = mount(UseKeyModal, {
+      props: { show: true, apiKey: 'sk-test', baseUrl, platform },
+      global: { stubs: { BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' }, Icon: { template: '<span />' } } }
+    })
+    expect(wrapper.findAll('pre code').map((code) => code.text()).join('\n'))
+      .toContain(`ANTHROPIC_BASE_URL="${expectedBase}"`)
+  })
+
+  it('keeps the configured prefix in the Antigravity Gemini endpoint', async () => {
+    const wrapper = mount(UseKeyModal, {
+      props: { show: true, apiKey: 'sk-test', baseUrl: 'https://example.com/51Token/v1', platform: 'antigravity' },
+      global: { stubs: { BaseDialog: { template: '<div><slot /><slot name="footer" /></div>' }, Icon: { template: '<span />' } } }
+    })
+    const button = wrapper.find('nav[aria-label="Client"]').findAll('button')
+      .find((item) => item.text().includes('keys.useKeyModal.cliTabs.geminiCli'))
+    expect(button).toBeDefined()
+    await button!.trigger('click')
+    const config = wrapper.findAll('pre code').map((code) => code.text()).join('\n')
+    expect(config).toContain('https://example.com/51Token/antigravity')
+    expect(config).not.toContain('/v1/antigravity')
+  })
+
   it('shows only Claude Code for Claude Code-only groups', async () => {
     const wrapper = mount(UseKeyModal, {
       props: {

@@ -105,6 +105,9 @@ func (h *OpenAIGatewayHandler) enforceBillingEligibilityWithFallback(
 					}
 					c.Set(string(middleware2.ContextKeyAPIKey), activeAPIKey)
 					c.Set(string(middleware2.ContextKeySubscription), activeSubscription)
+					if activeAPIKey.Group != nil && apiKey.Group != nil && activeAPIKey.Group.ID != apiKey.Group.ID {
+						c.Set(quotaFallbackChangedGroupKey, true)
+					}
 					if activeAPIKey.Group != nil {
 						c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), ctxkey.Group, activeAPIKey.Group))
 					}
@@ -143,6 +146,52 @@ type OpenAIGatewayHandler struct {
 	imageLimiter               *imageConcurrencyLimiter
 	maxAccountSwitches         int
 	cfg                        *config.Config
+}
+
+const quotaFallbackChangedGroupKey = "openai_quota_fallback_changed_group"
+
+func (h *OpenAIGatewayHandler) resolveCompositeQuotaFallback(c *gin.Context, apiKey *service.APIKey, model string, body []byte, endpoint string, streamStarted bool, handle func(*gin.Context, int, string, string, bool)) (string, []byte, bool) {
+	if changed, _ := c.Get(quotaFallbackChangedGroupKey); changed != true || apiKey == nil || apiKey.Group == nil || apiKey.Group.Platform != service.PlatformComposite {
+		return model, body, true
+	}
+	publicModel, ok := service.RequestedPublicModelFromContext(c.Request.Context())
+	if !ok || h.compositeResolver == nil {
+		handle(c, http.StatusServiceUnavailable, "service_unavailable", "Unable to resolve the fallback group route", streamStarted)
+		return model, body, false
+	}
+	ctx := service.WithoutCompositeRouteContext(c.Request.Context())
+	decision, err := h.compositeResolver.Resolve(ctx, apiKey.Group.ID, publicModel, endpoint)
+	if err != nil {
+		handle(c, http.StatusServiceUnavailable, "service_unavailable", "Unable to resolve the fallback group route", streamStarted)
+		return model, body, false
+	}
+	if !decision.Matched || decision.OAuthAmbiguous() {
+		handle(c, http.StatusBadRequest, "invalid_request_error", "Model is not available in the fallback group", streamStarted)
+		return model, body, false
+	}
+	if platform := strings.TrimSpace(decision.TargetPlatform); platform != "" {
+		if !domain.UsesOpenAIGateway(platform) {
+			handle(c, http.StatusBadRequest, "invalid_request_error", "Fallback group route is incompatible with this endpoint", streamStarted)
+			return model, body, false
+		}
+	} else {
+		for _, platform := range decision.CandidatePlatforms {
+			if !domain.UsesOpenAIGateway(platform) {
+				handle(c, http.StatusBadRequest, "invalid_request_error", "Fallback group route is incompatible with this endpoint", streamStarted)
+				return model, body, false
+			}
+		}
+		if len(decision.CandidatePlatforms) == 0 {
+			handle(c, http.StatusBadRequest, "invalid_request_error", "Model is not available in the fallback group", streamStarted)
+			return model, body, false
+		}
+	}
+	c.Request = c.Request.WithContext(service.WithCompositeRouteDecision(ctx, decision))
+	model = publicModel
+	if upstreamModel := strings.TrimSpace(decision.UpstreamModel); upstreamModel != "" {
+		model = upstreamModel
+	}
+	return model, service.RewriteCompositeRequestModel(body, "model", model), true
 }
 
 type openAIWSTurnChannelMappingSnapshot struct {
@@ -469,6 +518,32 @@ func isResponsesWebSocketCompositePlatform(platform string) bool {
 	}
 }
 
+func narrowResponsesWebSocketCompositeDecision(decision service.CompositeRouteDecision) (service.CompositeRouteDecision, bool) {
+	if !decision.Matched || strings.TrimSpace(decision.TargetPlatform) != "" || len(decision.CandidatePlatforms) == 0 {
+		return decision, true
+	}
+	candidates := make([]string, 0, len(decision.CandidatePlatforms))
+	for _, candidate := range decision.CandidatePlatforms {
+		if isResponsesWebSocketCompositePlatform(candidate) {
+			candidates = append(candidates, candidate)
+		}
+	}
+	if len(candidates) == 0 {
+		return decision, false
+	}
+	if len(candidates) == 1 {
+		decision.Source = service.CompositeRouteSourceAccount
+		decision.TargetPlatform = candidates[0]
+		decision.CandidatePlatforms = nil
+		if strings.TrimSpace(decision.UpstreamModel) == "" {
+			decision.UpstreamModel = decision.PublicModel
+		}
+	} else {
+		decision.CandidatePlatforms = candidates
+	}
+	return decision, true
+}
+
 // NewOpenAIGatewayHandler creates a new OpenAIGatewayHandler
 func NewOpenAIGatewayHandler(
 	gatewayService *service.OpenAIGatewayService,
@@ -746,9 +821,28 @@ func (h *OpenAIGatewayHandler) Responses(c *gin.Context) {
 	if !billingOK {
 		return
 	}
+	reqModel, body, billingOK = h.resolveCompositeQuotaFallback(c, apiKey, reqModel, body, service.CompositeRouteEndpointResponses, streamStarted, h.handleStreamingAwareError)
+	if !billingOK {
+		return
+	}
 	// Quota fallback replaces the active group after request parsing. Apply
 	// the final group's model policy before account selection and forwarding.
 	reqModel, body = applyGroupModelPolicyToBody(apiKey.Group, reqModel, body)
+	finalImageIntent := service.IsExplicitImageGenerationIntentValidated("/v1/responses", reqModel, body)
+	if finalImageIntent && !service.GroupAllowsImageGeneration(apiKey.Group) {
+		h.handleStreamingAwareError(c, http.StatusForbidden, "permission_error", service.ImageGenerationPermissionMessage(), streamStarted)
+		return
+	}
+	if finalImageIntent && !imageIntent {
+		release, acquired := h.acquireImageGenerationSlot(c, streamStarted)
+		if !acquired {
+			return
+		}
+		if release != nil {
+			defer release()
+		}
+	}
+	imageIntent = finalImageIntent
 	requestPlatform := openAICompatibleRequestPlatform(c.Request.Context(), apiKey)
 	channelMapping, _ := h.gatewayService.ResolveChannelMappingAndRestrict(c.Request.Context(), apiKey.GroupID, reqModel)
 	if compositePoolAttemptPolicyApplies(c, apiKey) {
@@ -1643,6 +1737,10 @@ func (h *OpenAIGatewayHandler) Messages(c *gin.Context) {
 	subscription, apiKey, billingOK = h.enforceBillingEligibilityWithFallback(
 		c, apiKey, subscription, reqLog, nil, streamStarted, h.anthropicStreamingAwareError,
 	)
+	if !billingOK {
+		return
+	}
+	reqModel, body, billingOK = h.resolveCompositeQuotaFallback(c, apiKey, reqModel, body, service.CompositeRouteEndpointMessages, streamStarted, h.anthropicStreamingAwareError)
 	if !billingOK {
 		return
 	}
@@ -3242,6 +3340,7 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	// Keep the client model in the frame for admission, response identity and usage.
 	// Apply the resolved upstream model through MapRequestModel on every turn.
 	wsRouteModel := reqModel
+	wsPublicModel := reqModel
 	if apiKey.Group != nil && apiKey.Group.Platform == service.PlatformComposite {
 		decision, resolveErr := h.compositeResolver.Resolve(c.Request.Context(), apiKey.Group.ID, reqModel, service.CompositeRouteEndpointResponses)
 		if resolveErr != nil {
@@ -3255,27 +3354,11 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 			return
 		}
 		if decision.Matched {
-			if strings.TrimSpace(decision.TargetPlatform) == "" && len(decision.CandidatePlatforms) > 0 {
-				wsCandidates := make([]string, 0, len(decision.CandidatePlatforms))
-				for _, candidate := range decision.CandidatePlatforms {
-					if isResponsesWebSocketCompositePlatform(candidate) {
-						wsCandidates = append(wsCandidates, candidate)
-					}
-				}
-				if len(wsCandidates) == 0 {
-					closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, "Responses WebSocket API only supports OpenAI-compatible models for composite groups")
-					return
-				}
-				if len(wsCandidates) == 1 {
-					decision.Source = service.CompositeRouteSourceAccount
-					decision.TargetPlatform = wsCandidates[0]
-					decision.CandidatePlatforms = nil
-					if strings.TrimSpace(decision.UpstreamModel) == "" {
-						decision.UpstreamModel = decision.PublicModel
-					}
-				} else {
-					decision.CandidatePlatforms = wsCandidates
-				}
+			var compatible bool
+			decision, compatible = narrowResponsesWebSocketCompositeDecision(decision)
+			if !compatible {
+				closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, "Responses WebSocket API only supports OpenAI-compatible models for composite groups")
+				return
 			}
 			c.Request = c.Request.WithContext(service.WithCompositeRouteDecision(c.Request.Context(), decision))
 			if upstreamModel := strings.TrimSpace(decision.UpstreamModel); upstreamModel != "" {
@@ -3408,6 +3491,10 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	}
 
 	subscription, _ := middleware2.GetSubscriptionFromContext(c)
+	originalGroupID := int64(0)
+	if apiKey.GroupID != nil {
+		originalGroupID = *apiKey.GroupID
+	}
 	requestPlatform := openAICompatibleRequestPlatform(ctx, apiKey)
 	requiredTransport := service.OpenAIUpstreamTransportResponsesWebsocketV2Ingress
 	if requestPlatform == service.PlatformGrok {
@@ -3427,10 +3514,59 @@ func (h *OpenAIGatewayHandler) ResponsesWebSocket(c *gin.Context) {
 	if !billingOK {
 		return
 	}
+	if apiKey.GroupID != nil && *apiKey.GroupID != originalGroupID && apiKey.Group != nil && apiKey.Group.Platform == service.PlatformComposite {
+		ctx = service.WithoutCompositeRouteContext(c.Request.Context())
+		decision, resolveErr := h.compositeResolver.Resolve(ctx, apiKey.Group.ID, wsPublicModel, service.CompositeRouteEndpointResponses)
+		if resolveErr != nil {
+			reqLog.Error("openai.websocket_fallback_composite_route_failed", zap.Error(resolveErr))
+			closeOpenAIClientWS(wsConn, coderws.StatusInternalError, "Failed to resolve composite model route")
+			return
+		}
+		if decision.OAuthAmbiguous() {
+			closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, decision.AmbiguousMessage())
+			return
+		}
+		var compatible bool
+		decision, compatible = narrowResponsesWebSocketCompositeDecision(decision)
+		if !compatible {
+			closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, "Responses WebSocket API only supports OpenAI-compatible models for composite groups")
+			return
+		}
+		wsRouteModel = wsPublicModel
+		if decision.Matched {
+			ctx = service.WithCompositeRouteDecision(ctx, decision)
+			if upstreamModel := strings.TrimSpace(decision.UpstreamModel); upstreamModel != "" {
+				wsRouteModel = upstreamModel
+			}
+		}
+		c.Request = c.Request.WithContext(ctx)
+		if _, isPool := compositeAccountPoolCandidates(c); !isPool {
+			if platform, ok := service.ResolvedTargetPlatformFromContext(ctx); !ok || !isResponsesWebSocketCompositePlatform(platform) {
+				closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, "Responses WebSocket API only supports OpenAI-compatible models for composite groups")
+				return
+			}
+		}
+	}
 	reqModel, firstMessage = applyGroupModelPolicyToBody(apiKey.Group, reqModel, firstMessage)
+	imageIntent = service.IsExplicitImageGenerationIntent("/v1/responses", reqModel, firstMessage)
+	if imageIntent && !service.GroupAllowsImageGeneration(apiKey.Group) {
+		closeOpenAIClientWS(wsConn, coderws.StatusPolicyViolation, service.ImageGenerationPermissionMessage())
+		return
+	}
 	ctx = c.Request.Context()
 	requestPlatform = openAICompatibleRequestPlatform(ctx, apiKey)
-	channelMappingWS, _ = h.gatewayService.ResolveChannelMappingAndRestrict(ctx, apiKey.GroupID, reqModel)
+	requiredTransport = service.OpenAIUpstreamTransportResponsesWebsocketV2Ingress
+	if requestPlatform == service.PlatformGrok {
+		requiredTransport = service.OpenAIUpstreamTransportHTTPSSE
+	}
+	if apiKey.Group == nil || apiKey.Group.Platform != service.PlatformComposite {
+		wsRouteModel = reqModel
+	}
+	channelMappingWS, _ = h.gatewayService.ResolveChannelMappingAndRestrict(ctx, apiKey.GroupID, wsRouteModel)
+	if compositePoolAttemptPolicyApplies(c, apiKey) {
+		channelMappingWS = service.ChannelMappingResult{MappedModel: wsRouteModel}
+	}
+	wsForwardModel = openAIChannelForwardModel(channelMappingWS, wsRouteModel)
 	setOpsRequestContext(c, reqModel, true)
 
 	// 余额模式在途预留（会话级）：按首帧估算一次，会话期间续期；每轮计费任务接管引用，

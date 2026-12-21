@@ -20,3 +20,6 @@ backend/migrations/*.sql text eol=lf
 
 # Dockerfile
 Dockerfile text eol=lf
+
+# Patch context includes diff prefixes; keep it byte-for-byte intact.
+deploy/3x-ui/customizations.patch -whitespace

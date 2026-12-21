@@ -167,6 +167,73 @@ func TestOpenAIQuotaAutoResetService_ExpiryIndependentOfUsage(t *testing.T) {
 	}
 }
 
+type autoResetPolicyChangeRepo struct {
+	*autoResetTestAccountRepo
+	onResetting func()
+}
+
+func (r *autoResetPolicyChangeRepo) UpdateExtra(ctx context.Context, id int64, updates map[string]any) error {
+	if err := r.autoResetTestAccountRepo.UpdateExtra(ctx, id, updates); err != nil {
+		return err
+	}
+	if state, ok := updates[OpenAIAutoResetCreditStateExtraKey].(*OpenAIAutoResetCreditState); ok && state.Status == OpenAIAutoResetStatusResetting && r.onResetting != nil {
+		callback := r.onResetting
+		r.onResetting = nil
+		callback()
+	}
+	return nil
+}
+
+func TestOpenAIQuotaAutoResetService_CancelsWhenExpiryPolicyChangesBeforeRedeem(t *testing.T) {
+	for _, phase := range []string{"during query", "before redemption"} {
+		t.Run(phase, func(t *testing.T) {
+			svc, repo, quota := newResetThresholdTestFixture(t, nil, 1)
+			repo.account.Extra[OpenAIAutoResetCreditEnabledExtraKey] = false
+			repo.account.Extra[OpenAIAutoResetCreditExpiryEnabledExtraKey] = true
+			repo.account.Extra["codex_5h_used_percent"] = 99.0
+			quota.usage.RateLimit.PrimaryWindow = &OpenAIRateLimitWindow{UsedPercent: 99, LimitWindowSeconds: 5 * 3600}
+			expires := time.Now().Add(10 * time.Minute).UTC().Format(time.RFC3339)
+			quota.usage.RateLimitResetCredits.Credits = []OpenAIRateLimitResetCreditDetail{{ExpiresAt: expires}}
+			repo.account.Extra[openaiQuotaResetCreditsKey] = quota.usage.RateLimitResetCredits
+			quota.usage.autoResetCandidates = []openAIAutoResetCreditCandidate{{ID: "expiring-credit", ExpiresAt: expires}}
+			changePolicy := func() {
+				repo.setExtraForTest(OpenAIAutoResetCreditExpiryEnabledExtraKey, false)
+				repo.setExtraForTest(OpenAIAutoResetCreditEnabledExtraKey, true)
+			}
+			if phase == "during query" {
+				quota.onQueryUsage = changePolicy
+			} else {
+				svc.accountRepo = &autoResetPolicyChangeRepo{autoResetTestAccountRepo: repo, onResetting: changePolicy}
+			}
+			require.NoError(t, svc.evaluateAccount(context.Background(), repo.account.ID))
+			require.Zero(t, quota.resetCalls.Load(), "a different policy must not take over an in-flight expiry redemption")
+		})
+	}
+}
+
+func TestOpenAIResetTriggerStillReached(t *testing.T) {
+	now := time.Now().UTC()
+	credits := &OpenAIRateLimitResetCredits{AvailableCount: 1, Credits: []OpenAIRateLimitResetCreditDetail{{ExpiresAt: now.Add(time.Minute).Format(time.RFC3339)}}}
+	for _, tc := range []struct {
+		name, initial, current string
+		expiryEnabled          bool
+		want                   bool
+	}{
+		{"same window", "5h", "5h", false, true},
+		{"different window", "5h", "7d", false, false},
+		{"one original window remains", "5h+7d", "7d", false, true},
+		{"expiry disabled and usage enabled", "expiry", "5h", false, false},
+		{"expiry remains due alongside usage", "expiry", "5h", true, true},
+		{"usage replaced by expiry", "5h", "expiry", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			latest := openAIAutoResetAssessment{resetReached: true, triggerWindow: tc.current}
+			config := OpenAIAutoResetCreditConfig{ExpiryEnabled: tc.expiryEnabled, ExpiryMinutes: 20}
+			require.Equal(t, tc.want, openAIResetTriggerStillReached(tc.initial, latest, credits, config, now))
+		})
+	}
+}
+
 func TestShouldAutoPauseOpenAIAccountByQuota_AutoResetCreditStates(t *testing.T) {
 	now := time.Now().UTC()
 	baseExtra := map[string]any{

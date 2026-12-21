@@ -2203,6 +2203,8 @@ type openAIResponsesWSUsageLogCase struct {
 	afterFirstUpstreamRequest func(channelSvc *service.ChannelService) error
 	// group 覆盖 apiKey.Group（分组级模型白名单测试用）；nil 保持原有无分组行为。
 	group *service.Group
+	// fallbackGroup enables a real exhausted-subscription fallback in the WS fixture.
+	fallbackGroup *service.Group
 	// apiKeyService 非 nil 时模拟 API Key 认证中间件：连接认证快照经它按
 	// apiKeyCredential 取得，并把其分组放入请求 ctx；handler 也使用它。
 	apiKeyService    *service.APIKeyService
@@ -3321,6 +3323,9 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 
 	cfg := &config.Config{}
 	cfg.RunMode = config.RunModeSimple
+	if tc.fallbackGroup != nil {
+		cfg.RunMode = config.RunModeStandard
+	}
 	cfg.Default.RateMultiplier = 1
 	cfg.Security.URLAllowlist.Enabled = false
 	cfg.Security.URLAllowlist.AllowInsecureHTTP = true
@@ -3335,17 +3340,21 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 	accountRepo := &openAIWSUsageHandlerAccountRepoStub{account: account}
 	usageRepo := &openAIWSUsageHandlerUsageLogRepoStub{created: make(chan *service.UsageLog, turnCount)}
 
+	channelGroupID := groupID
+	if tc.fallbackGroup != nil {
+		channelGroupID = tc.fallbackGroup.ID
+	}
 	if len(tc.channelMapping) > 0 {
 		channelSvc = service.NewChannelService(&openAIWSUsageHandlerChannelRepoStub{
 			channels: []service.Channel{{
 				ID:                 7701,
 				Name:               "openai-ws-e2e-channel",
 				Status:             service.StatusActive,
-				GroupIDs:           []int64{groupID},
+				GroupIDs:           []int64{channelGroupID},
 				ModelMapping:       map[string]map[string]string{service.PlatformOpenAI: tc.channelMapping},
 				BillingModelSource: tc.billingModelSource,
 			}},
-			groupPlatforms: map[int64]string{groupID: service.PlatformOpenAI},
+			groupPlatforms: map[int64]string{channelGroupID: service.PlatformOpenAI},
 		}, nil, nil, nil, nil)
 	}
 
@@ -3354,7 +3363,25 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 		cfg.SimpleModeKeyRateLimitEnabled = true
 		keyRepo = &simpleModeWSRateLimitRepo{rejectAt: tc.simpleModeRejectAtRead}
 	}
-	billingCacheSvc := service.NewBillingCacheService(nil, nil, nil, keyRepo, nil, nil, cfg, nil)
+	var fallbackSubs *fallbackSubRepo
+	var fallbackGroups *fallbackGroupRepo
+	var sourceSub *service.UserSubscription
+	if tc.fallbackGroup != nil {
+		require.NotNil(t, tc.group)
+		userID := int64(1701)
+		sourceSub = &service.UserSubscription{ID: 11, UserID: userID, GroupID: tc.group.ID, Status: service.SubscriptionStatusActive, ExpiresAt: time.Now().Add(time.Hour), DailyUsageUSD: 20}
+		destSub := &service.UserSubscription{ID: 22, UserID: userID, GroupID: tc.fallbackGroup.ID, Status: service.SubscriptionStatusActive, ExpiresAt: time.Now().Add(time.Hour), DailyUsageUSD: 1}
+		fallbackGroups = &fallbackGroupRepo{groups: map[int64]*service.Group{tc.group.ID: tc.group, tc.fallbackGroup.ID: tc.fallbackGroup}}
+		fallbackSubs = &fallbackSubRepo{subscriptions: map[string]*service.UserSubscription{
+			fmt.Sprintf("%d:%d", userID, tc.group.ID):         sourceSub,
+			fmt.Sprintf("%d:%d", userID, tc.fallbackGroup.ID): destSub,
+		}}
+	}
+	var subRepo service.UserSubscriptionRepository
+	if fallbackSubs != nil {
+		subRepo = fallbackSubs
+	}
+	billingCacheSvc := service.NewBillingCacheService(nil, nil, subRepo, keyRepo, nil, nil, cfg, nil)
 	t.Cleanup(billingCacheSvc.Stop)
 	gatewaySvc := service.NewOpenAIGatewayService(
 		accountRepo,
@@ -3397,6 +3424,9 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 		apiKeyService:       &service.APIKeyService{},
 		concurrencyHelper:   NewConcurrencyHelper(service.NewConcurrencyService(cache), SSEPingFormatNone, time.Second),
 	}
+	if tc.fallbackGroup != nil {
+		h.subscriptionService = service.NewSubscriptionService(fallbackGroups, fallbackSubs, billingCacheSvc, nil, cfg)
+	}
 
 	apiKey := &service.APIKey{
 		ID:      1801,
@@ -3419,6 +3449,9 @@ func runOpenAIResponsesWebSocketUsageLogCase(t *testing.T, tc openAIResponsesWSU
 	router.Use(func(c *gin.Context) {
 		c.Set(string(middleware.ContextKeyAPIKey), apiKey)
 		c.Set(string(middleware.ContextKeyUser), middleware.AuthSubject{UserID: apiKey.User.ID, Concurrency: 1})
+		if sourceSub != nil {
+			c.Set(string(middleware.ContextKeySubscription), sourceSub)
+		}
 		if tc.apiKeyService != nil && apiKey.Group != nil {
 			c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), ctxkey.Group, apiKey.Group))
 		}

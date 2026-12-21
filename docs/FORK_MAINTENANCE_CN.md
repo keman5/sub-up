@@ -2471,6 +2471,70 @@ make secret-scan
 
 - 搜索 `Platforms`、`LookupPlatform`、`PlatformIDsWhere`、`platformCatalog`、`UpstreamProtocolRouting` 和迁移 `242_drop_platform_check_constraints.sql`；逐个平台核对创建/编辑凭据、平台切换、分组/额度列表、网关族和协议路由、模型目录与用量显示，不能仅验证工具函数存在。只有上游完整覆盖这些平台及各入口语义并通过专项和全量验证时，才能逐项删除对应本地实现。
 
+### 2026-12-21: 四站双主机发布准备与 WebSocket 调度
+
+**业务目的：**
+
+- 发布顺序覆盖 a1、3dbooks、sub2api.upit.top 和主站；前两者及主站后端运行于 `tvi`，sub2api.upit.top 使用 `51tokens` 的独立后端和内嵌前端。构建在本地执行，两台服务器仅接收相同镜像；每站先备份并验证，再进入下一站。
+- 发布前、各站切换后以及消费者更新后，只读核对公开登录条款与记录一致；不一致时停止，不自动覆盖线上数据。正反例测试覆盖不一致和未知环境。
+- 中断后的同时间戳重试须验证本机预构建镜像的提交号与当前源码一致，再向两台主机重新上传；保留首次数据库和配置备份，禁止混用其他提交的镜像。
+- Responses、Chat Completions、Messages 和 WebSocket 套餐回退到另一组合分组时重新解析目标分组路由，清除原组合路由上下文；普通请求目标与当前网关不兼容时明确拒绝。WebSocket 另按目标分组重新计算传输方式及模型映射；复合账号池继续延迟平台级映射。3x-ui 补丁保留原样，Git 空格检查不把补丁上下文前缀当作源码缩进。
+- Responses 与 WebSocket 接力后按目标分组重新判断生图权限；若模型策略令请求首次变成生图，Responses 同时申请图片并发槽位。
+- 用户于 2026-12-21 决定本轮上游新增可见功能以上游为准，已记录的非 fork 业务行为继续保留；各入口仍需验证。
+- 查询额度期间和到期用卡发起前重新读取配置时，必须继续满足原触发策略；即使管理员同时启用另一策略，也不能由另一策略接管这次已经准备的消费。
+- 用量清理筛选只有已选 ID 而没有搜索文本时，用户、API Key 和账号仍可单独清除；清除用户同时清除其 API Key。额度查询确认账号凭据失效后，账号行更新不能抹掉“需要重新授权”的提示。
+- 额度卡组件同一账号收到变化的持久快照时更新次数；缓存刷新失败后收到未变化的旧快照，不得把未知次数恢复为旧值。
+- 分组用户视图继续使用展示倍率，管理员另可读取真实计费倍率，实际扣费仍使用真实倍率；补充不同倍率与默认值的 DTO 回归。
+- 累计部分退款缺少独立重试标识时，退款入口继续拒绝 `PARTIALLY_REFUNDED`，并覆盖各可退款与不可退款状态。
+
+**涉及文件：**
+
+- `.gitattributes`
+- `backend/internal/handler/openai_gateway_handler.go`
+- `backend/internal/handler/openai_chat_completions.go`
+- `backend/internal/handler/openai_gateway_handler_test.go`
+- `backend/internal/handler/openai_responses_quota_forward_model_test.go`
+- `backend/internal/handler/openai_ws_quota_forward_model_test.go`
+- `backend/internal/handler/dto/mappers_group_test.go`
+- `backend/internal/service/openai_quota_auto_reset.go`
+- `backend/internal/service/openai_quota_auto_reset_test.go`
+- `frontend/src/components/admin/usage/UsageFilters.vue`
+- `frontend/src/components/common/SearchSuggestInput.vue`
+- `frontend/src/components/account/OpenAIQuotaResetCell.vue`
+- `frontend/src/components/account/__tests__/OpenAIQuotaResetCell.spark_shadow.spec.ts`
+- `frontend/src/components/admin/usage/__tests__/UsageCleanupPreview.spec.ts`
+- `frontend/src/components/payment/__tests__/orderUtils.refund.spec.ts`
+- `frontend/src/views/admin/__tests__/AccountsView.lite.spec.ts`
+- `frontend/src/i18n/locales/en/admin/resources.ts`
+- `frontend/src/i18n/locales/zh/admin/resources.ts`
+- `deploy/DEPLOY_ALL.md`
+- `deploy/README.md`
+- `deploy/a1-sync-release.sh`
+- `deploy/check-login-agreement.py`
+- `deploy/deploy-all.sh`
+- `deploy/tests/deploy-all-test.sh`
+- `deploy/tests/test_login_agreement.py`
+- `docs/fork-maintenance/2026-12.md`
+
+**验证：**
+
+```bash
+bash deploy/tests/deploy-all-test.sh
+npx --yes pnpm@9.15.9 --dir frontend run typecheck
+(cd backend && GOTOOLCHAIN=go1.27.5 go test -tags unit ./internal/handler -run 'WebSocket|Websocket|QuotaFallback|CompositePool' -count=1)
+(cd backend && GOTOOLCHAIN=go1.27.5 go test ./internal/handler -run 'TestCompositeQuotaFallbackRouteRejectsIncompatibleTarget|TestResponsesQuotaFallback|TestChatQuotaFallback|TestWebSocketQuotaFallback|TestOpenAIResponsesWebSocket_Composite' -count=1)
+(cd backend && GOTOOLCHAIN=go1.27.5 go test ./internal/service -run 'TestOpenAIQuotaAutoResetService|TestOpenAIAutoResetCredit' -count=1)
+(cd backend && GOTOOLCHAIN=go1.27.5 go test -tags unit ./internal/handler/dto -run TestGroupFromService -count=1)
+(cd frontend && npx --yes pnpm@9.15.9 exec vitest run src/views/admin/__tests__/AccountsView.lite.spec.ts src/components/admin/usage/__tests__/UsageCleanupPreview.spec.ts src/components/common/__tests__/SearchSuggestInput.spec.ts src/components/account/__tests__/OpenAIQuotaResetCell.spark_shadow.spec.ts)
+(cd frontend && npx --yes pnpm@9.15.9 exec vitest run src/components/payment/__tests__/orderUtils.refund.spec.ts src/components/admin/payment/__tests__/AdminRefundDialog.balance.spec.ts)
+```
+
+上述检查均已通过；完整验证、两轮审查和线上部署尚未完成。
+
+**同步官方后的复查：**
+
+- 搜索 `wsForwardModel`、`compositePoolAttemptPolicyApplies`、`TARGETS`、`UPIT_HOST` 与 `DEPLOY_SUDO`；核对回退后的实际选号模型、复合池策略、四站主机和逐站备份与健康门禁，再运行上述测试及完整验证。仅在上游完整覆盖相同行为且四站实测通过后，才能移除对应本地实现。
+
 ## 同步官方版本后的复查流程
 
 1. 记录当前 fork 状态：

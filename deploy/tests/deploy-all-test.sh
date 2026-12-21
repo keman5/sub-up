@@ -10,10 +10,13 @@ bash -n "$ROOT/deploy/verify-subscription-sync.sh"
 bash -n "$ROOT/deploy/fix-a1-binary-mount.sh"
 bash -n "$ROOT/deploy/retire-test-move-3dbooks.sh"
 node --check "$ROOT/deploy/remove-test-pages.mjs"
+python3 "$ROOT/deploy/tests/test_login_agreement.py"
 plan="$(bash "$ROOT/deploy/deploy-all.sh" --dry-run)"
 for target in a1 3dbooks main; do
   [[ "$plan" == *"sub2api-frontend-$target"* ]]
 done
+[[ "$plan" == *'upit: 51tokens /opt/sub2api-deploy / sub2api / 8081 / embedded / https://sub2api.upit.top'* ]]
+[[ "$plan" == *'main: tvi /opt/sub2api-deploy'* ]]
 [[ "$plan" == *'/sub2api-3dbooks-deploy-20260918151421 / sub2api-3dbooks / 8083'* ]]
 [[ "$plan" != *'sub2api-frontend-test'* ]]
 if bash "$ROOT/deploy/deploy-all.sh" --unknown >/dev/null 2>&1; then exit 1; fi
@@ -26,6 +29,14 @@ for block in source.split("<<'REMOTE'\n")[1:]:
     assert 'docker build' not in remote and 'go build' not in remote
 assert 'docker compose -f docker-compose.yml -f "$override" up -d --no-deps --pull never' in source
 assert 'sub2api-test' not in source and 'a2t.upit.top' not in source
+assert 'TARGETS=(a1 3dbooks upit main)' in source
+assert 'for host in "$HOST" "$UPIT_HOST"; do' in source
+assert 'if [[ "$name" == upit ]]; then' in source
+assert source.index('python3 deploy/check-login-agreement.py') < source.index('bash deploy/build.sh')
+assert 'python3 deploy/check-login-agreement.py "$name"' in source
+assert 'Prebuilt image commit does not match the current checkout' in source
+assert '--network none --entrypoint /app/sub2api' in source
+assert source.index('Deploy requires a clean checkout') < source.index('python3 deploy/check-login-agreement.py')
 assert 'Remove the obsolete /app/sub2api bind mount before deploying' in source
 assert source.index('curl -fsS --retry 3') < source.index('wrangler pages deploy')
 retirement=pathlib.Path(sys.argv[1]).with_name('retire-test-move-3dbooks.sh').read_text()
@@ -141,6 +152,34 @@ with tempfile.TemporaryDirectory(prefix='sub2api-backup-test-') as directory:
         assert ('guard-passed' in result.stdout) == (not exists)
         assert not (guard_case / 'docker-compose.override.yml.bak-fixture').exists()
 print('Real shell backup stubs passed: legacy first-save/retry/copy failure, dump/archive failure, final archive gate.')
+PY
+python3 - "$ROOT/deploy/deploy-all.sh" <<'PY'
+import os, pathlib, subprocess, sys
+
+source = pathlib.Path(sys.argv[1]).read_text()
+block = source.split('commit="$(git rev-parse --short HEAD)"\n', 1)[1].split('log "Build and verify release', 1)[0]
+stub = '''set -euo pipefail
+commit=abc123
+stamp=20261221000000
+docker() { printf '%s\\n' "$VERSION_OUTPUT"; }
+'''
+cases = [
+    ({}, True, 'sub2api:subapi-abc123-all-20261221000000'),
+    ({'UPLOADED_RELEASE': '20261221123456', 'PREBUILT_IMAGE': 'fixture', 'VERSION_OUTPUT': 'Sub2API v1 (commit: abc123, built: test)'}, True, 'fixture'),
+    ({'UPLOADED_RELEASE': 'invalid', 'PREBUILT_IMAGE': 'fixture'}, False, ''),
+    ({'UPLOADED_RELEASE': '20261221123456', 'PREBUILT_IMAGE': 'fixture', 'VERSION_OUTPUT': 'Sub2API v1 (commit: other, built: test)'}, False, ''),
+    ({'PREBUILT_IMAGE': 'fixture'}, False, ''),
+]
+for variables, success, expected in cases:
+    env = dict(os.environ, VERSION_OUTPUT='')
+    env.pop('UPLOADED_RELEASE', None)
+    env.pop('PREBUILT_IMAGE', None)
+    env.update(variables)
+    result = subprocess.run(['bash', '-c', stub + block + '\nprintf "%s" "$image"'], env=env, text=True, capture_output=True)
+    assert (result.returncode == 0) == success, (variables, result.stdout, result.stderr)
+    if success:
+        assert result.stdout == expected, (variables, result.stdout)
+print('Release resume stubs passed: stamp, image and checkout commit gates.')
 PY
 python3 - "$ROOT/deploy/build.sh" <<'PY'
 import os, pathlib, subprocess, sys

@@ -547,10 +547,10 @@ const confirmReset = async () => {
 }
 
 watch(
-  () => [
-    props.account.id,
-    JSON.stringify(props.account.extra?.codex_reset_credit_snapshot ?? null),
-  ] as const,
+  [
+    () => props.account.id,
+    () => JSON.stringify(props.account.extra?.codex_reset_credit_snapshot ?? null),
+  ],
   () => {
     // Row-key reuses this component for the same account ID, so persisted
     // snapshot changes must rehydrate the card without requiring a remount.

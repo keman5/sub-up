@@ -14,11 +14,12 @@ bash "$ROOT/services/a1-user-sync-service/build.sh" "$work/a1-user-sync"
 gzip -c "$work/a1-user-sync" > "$work/service.gz"
 split -b 1m "$work/service.gz" "$work/chunk-"
 SSH=(ssh -o BatchMode=yes -o ConnectTimeout=15 -o ServerAliveInterval=15 "$HOST")
+if [[ "${DEPLOY_SUDO:-0}" == 1 ]]; then SSH+=(sudo -n); fi
 "${SSH[@]}" "mkdir -p '$remote'"
 for chunk in "$work"/chunk-*; do
   uploaded=0
   for attempt in 1 2 3; do
-    if "${SSH[@]}" "cat > '$remote/$(basename "$chunk")'" < "$chunk"; then uploaded=1; break; fi
+    if "${SSH[@]}" tee "$remote/$(basename "$chunk")" < "$chunk" >/dev/null; then uploaded=1; break; fi
   done
   [[ "$uploaded" == 1 ]]
 done

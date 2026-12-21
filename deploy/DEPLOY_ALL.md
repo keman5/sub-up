@@ -1,5 +1,9 @@
 # 全量发布
 
+## 四站双主机发布准备
+
+当前发布脚本计划按 a1、3dbooks、sub2api.upit.top、主站顺序更新：a1、3dbooks 和主站后端位于 `tvi`，`sub2api.upit.top` 使用 `51tokens` 上独立后端及内嵌前端。两台主机接收本机生成的同一 Linux 镜像，`tvi` 使用免交互 sudo；每套服务备份数据库及配置、健康检查和登录条款核对通过后才进入下一套，退休的 test 不发布。登录条款不一致时停止，不覆盖线上数据。最终仍须核对实际线上路由、迁移、订阅同步和四个公开入口。本文是发布方案，不代表已经上线。
+
 2026-11-22 已发布 `cf7f72b0b` / v0.2.24：镜像 `sub2api:subapi-cf7f72b0b-all-20261122213727`，三套后端按 a1 → 3dbooks → main 完成；Pages 为 `3c9f9692`、`5da489ca`、`d7169f10`。原脚本在主站 Pages 公开配置 fetch 临时失败后停止；确认恢复后仅补发主站 Pages 和消费者，没有重复切换后端或覆盖备份。三容器 healthy，实际镜像/二进制匹配，六个 health 正常，三库各 315 条迁移 checksum 匹配。备份 `/opt/sub2api-release-backups/20261122213727/{a1,3dbooks,main}/`；消费者 `/opt/a1-sync-release/20261122215548/a1-user-sync` active/running，两套目标各 27 条回执匹配。状态恢复后复验通过，test 保持退役；完整测试、两轮复核与失败边界详见 NF-20261122-02。全部本地构建，未 push。
 
 2026-11-19 已发布 `a577c0906` / v0.2.23：镜像 `sub2api:subapi-a577c0906-all-20261119225350`，按 a1 → 3dbooks → main 完成；Pages 分别 `66b35163`、`2c90de81`、`76a36a8b`。三容器 healthy、实际二进制和镜像 ID 匹配；状态恢复后六个 health 正常，三库各 315 条迁移 checksum 全匹配。备份 `/opt/sub2api-release-backups/20261119225350/{a1,3dbooks,main}/`；消费者 `/opt/a1-sync-release/20261119230927/a1-user-sync` active/running，两套目标各 27 条同步回执匹配。旧验收脚本的永久取消假设改为比较当前请求/回执，不改用户数据。全部本地构建，未 push，test 保持退役；完整验证及失败复验边界见 NF-20261119-02。
@@ -12,19 +16,19 @@
 
 2026-10-11 21:16 已发布订阅执行状态修复：三个活动后端均为 `sub2api:subapi-9fddec9ff-all-20261011205921` 且 healthy；Pages a1 `12f86d50`、3dbooks `ade8039b`、main `9cf57ccc`；消费者二进制 `/opt/a1-sync-release/20261011211529/a1-user-sync`。`bash deploy/verify-subscription-sync.sh` 验证主环境和 3dbooks 各 26 条映射回执与 a1 一致，用户 24/41/71 的取消请求已执行。Edge 核验 a1 #595 显示未同步且没有取消按钮，#734 显示已同步且只有取消按钮。
 
-上传后中断且未切换服务时，可在同一份已验证源码下使用 `PREBUILT_IMAGE=<原镜像> UPLOADED_RELEASE=<原时间戳> npm run deploy` 复用本地镜像与远端完整分块；压缩包校验失败会在替换服务前停止。
+上传后中断时，可在相同已验证提交下使用 `PREBUILT_IMAGE=<原镜像> UPLOADED_RELEASE=<原时间戳> npm run deploy` 重试。脚本先核验本机镜像的提交号，再重新上传两台主机；同一时间戳下保留第一次备份。压缩包校验失败会在替换服务前停止。
 
 订阅同步状态修复发布还会调用 `deploy/a1-sync-release.sh --apply`：在本地测试/编译同步消费者，上传并替换现有服务的二进制挂载。消费者读取真实执行回执，按 `lower(trim(email))` 将状态映射到主环境与 3dbooks，并转发这些环境的新请求回 a1。未找到对应用户的环境不创建用户。旧配置用户只在实际复制成功后补回执；取消不删除已复制的数据。test 保持退役。
 
 同步消费者配置更新依赖 VPS 的 Python3 / PyYAML；缺失时会在修改 unit/config 前停止。配置以 YAML 语义重写，保留值与文件 owner/mode，但移除注释；两个文件的更新可在异常时回滚，不保证断电事务性。
 
-回归检查：`bash deploy/check-subscription-sync.sh`。当前构建固定使用 Go 1.27.4，不再使用旧 Go 1.26 jsonv2 / 临时 modfile 降级路径。应用构建由 `deploy/build.sh` 执行，同步消费者由 `services/a1-user-sync-service/build.sh` 执行；两个脚本均在本地清理 Go build cache 与各自项目 `.artifacts` 后测试、构建。
+回归检查：`bash deploy/check-subscription-sync.sh`。当前构建固定使用 Go 1.27.5，不再使用旧 Go 1.26 jsonv2 / 临时 modfile 降级路径。应用构建由 `deploy/build.sh` 执行，同步消费者由 `services/a1-user-sync-service/build.sh` 执行；两个脚本均在本地清理 Go build cache 与各自项目 `.artifacts` 后测试、构建。
 
 在仓库根目录执行 `npm run deploy`，或先用 `npm run deploy -- --dry-run` 查看目标；`npm run deploy:check` 检查脚本。
 
-脚本先在本机验证 Pages 测试和后端 admin/server 包，构建前端、Linux amd64 Go 二进制和 Docker 镜像，再分块上传至 SSH 别名 `51tokens`。VPS 只加载镜像并启动应用。前端 a1 开启 CPU 面板，main/3dbooks 关闭；各环境分别注入公开 settings。
+脚本先在本机验证 Pages 测试和后端 admin/server 包，构建前端、Linux amd64 Go 二进制和 Docker 镜像，再分块上传至 SSH 别名 `tvi` 和 `51tokens`。VPS 只加载镜像并启动应用。前端 a1 开启 CPU 面板，main/3dbooks 关闭；Pages 环境分别注入公开 settings。
 
-发布顺序为 a1 → 3dbooks → main，每套后端和 Pages 健康通过后才进入下一套。端口分别为 8082、8083、8081。test 已退役，不得重新创建其服务或 Pages 项目；旧 `local-gzip-binary-deploy.sh --deploy` 已禁用。
+发布顺序为 a1 → 3dbooks → sub2api.upit.top → main，每套后端和对应前端健康通过后才进入下一套。`tvi` 的 a1、3dbooks、main 端口分别为 8082、8083、8081；`51tokens` 的 sub2api.upit.top 使用 8081 及内嵌前端。test 已退役，不得重新创建其服务或 Pages 项目；旧 `local-gzip-binary-deploy.sh --deploy` 已禁用。
 
 每套使用自动加载的 `docker-compose.override.yml` 指定应用镜像和重启策略，原有 Compose、数据库和 Redis 不重建。切换前在 `/opt/sub2api-release-backups/<时间戳>/<环境>/` 保存 Compose/override 与经 `pg_restore --list` 验证的数据库归档；备份失败即停止，同次重试不覆盖首次备份。既有 override 还会保留 `.bak-<时间戳>`。后续手动 Compose 操作也会加载该 override。
 

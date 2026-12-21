@@ -39,3 +39,17 @@ func TestGroupFromServiceMasksUsagePresentationMultiplierForUsers(t *testing.T) 
 	require.False(t, ordinaryAdminDTO.UsageMultiplierEnabled)
 	require.InDelta(t, 1.0, ordinaryAdminDTO.UsageMultiplier, 1e-12)
 }
+
+func TestGroupFromServiceKeepsDisplayAndBillingRatesSeparate(t *testing.T) {
+	group := &service.Group{RateMultiplier: 2.5, DisplayRateMultiplier: 0.7}
+	userDTO := GroupFromService(group)
+	adminDTO := GroupFromServiceAdmin(group)
+	require.InDelta(t, 0.7, userDTO.RateMultiplier, 1e-12)
+	require.InDelta(t, 0.7, userDTO.DisplayRateMultiplier, 1e-12)
+	require.InDelta(t, 2.5, adminDTO.BillingRateMultiplier, 1e-12)
+	require.InDelta(t, 2.5, group.RateMultiplier, 1e-12)
+
+	group.DisplayRateMultiplier = 0
+	require.InDelta(t, 1.0, GroupFromService(group).RateMultiplier, 1e-12)
+	require.InDelta(t, 2.5, GroupFromServiceAdmin(group).BillingRateMultiplier, 1e-12)
+}

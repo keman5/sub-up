@@ -212,6 +212,21 @@ describe('CC Switch usage script', () => {
     expect(usageUrlFor(baseUrl)).toBe('https://api.example.com/v1/usage')
   })
 
+  it('preserves the 51Token prefix when importing a configured API base', () => {
+    const baseUrl = 'https://api.example.com/51Token/v1'
+    const params = paramsFromDeeplink(buildCcSwitchImportDeeplink({
+      baseUrl,
+      platform: 'openai',
+      clientType: 'codex-http',
+      providerName: 'Sub2API',
+      apiKey: 'sk-test',
+      usageScript: CC_SWITCH_USAGE_SCRIPT
+    }))
+    expect(params.get('homepage')).toBe('https://api.example.com')
+    expect(params.get('endpoint')).toBe(baseUrl)
+    expect(usageUrlFor(params.get('endpoint') || '')).toBe(`${baseUrl}/usage`)
+  })
+
   it('works against the endpoint every platform import stores', () => {
     for (const platform of ['anthropic', 'openai', 'grok', 'gemini'] as GroupPlatform[]) {
       const endpoint = paramsFromDeeplink(

@@ -222,6 +222,22 @@ describe('OpenAIQuotaResetCell — 外审 F6:影子禁用重置', () => {
     wrapper.unmount()
   })
 
+  it('同一账号收到新快照时更新次数', async () => {
+    const account = makeAccount({
+      extra: { codex_reset_credit_snapshot: { available_count: 1, credits: [{ expires_at: FUTURE_EXPIRY_EARLY }] } }
+    })
+    const wrapper = mount(OpenAIQuotaResetCell, { props: { account } })
+    expect(wrapper.text()).toContain('admin.accounts.openaiQuotaReset.count1')
+    await wrapper.setProps({
+      account: {
+        ...account,
+        extra: { codex_reset_credit_snapshot: { available_count: 2, credits: [{ expires_at: FUTURE_EXPIRY_EARLY }, { expires_at: FUTURE_EXPIRY_LATE }] } }
+      }
+    })
+    expect(wrapper.text()).toContain('admin.accounts.openaiQuotaReset.count2')
+    wrapper.unmount()
+  })
+
   it('缓存中的重置卡全部过期时视为未知,不点亮重置入口', () => {
     const account = makeAccount({
       parent_account_id: null,
@@ -427,6 +443,9 @@ describe('OpenAIQuotaResetCell — 外审 F6:影子禁用重置', () => {
     expect(wrapper.text()).toContain('admin.accounts.openaiQuotaReset.resetCacheRefreshFailed')
     expect(resetButton(wrapper).attributes('disabled')).toBeDefined()
     expect(wrapper.emitted('account-updated')).toEqual([[recoveredAccount]])
+    await wrapper.setProps({ account: { ...account, status: 'active', extra: { ...account.extra } } })
+    expect(wrapper.text()).not.toContain('admin.accounts.openaiQuotaReset.count1')
+    expect(resetButton(wrapper).attributes('disabled')).toBeDefined()
     wrapper.unmount()
   })
 

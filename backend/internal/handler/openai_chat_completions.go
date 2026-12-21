@@ -138,6 +138,10 @@ func (h *OpenAIGatewayHandler) ChatCompletions(c *gin.Context) {
 	if !billingOK {
 		return
 	}
+	reqModel, body, billingOK = h.resolveCompositeQuotaFallback(c, apiKey, reqModel, body, service.CompositeRouteEndpointChatCompletions, streamStarted, h.handleStreamingAwareError)
+	if !billingOK {
+		return
+	}
 	reqModel, body = applyGroupModelPolicyToBody(apiKey.Group, reqModel, body)
 	requestPlatform := openAICompatibleRequestPlatform(c.Request.Context(), apiKey)
 	channelMapping, _ := h.gatewayService.ResolveChannelMappingAndRestrict(c.Request.Context(), apiKey.GroupID, reqModel)

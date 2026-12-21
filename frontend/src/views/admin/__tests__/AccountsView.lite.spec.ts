@@ -180,6 +180,7 @@ const fullAccount = {
 describe('admin AccountsView lite account list', () => {
   beforeEach(() => {
     localStorage.clear()
+    window.history.replaceState({}, '', '/admin/accounts')
     listAccounts.mockReset().mockResolvedValue({ items: [listRow], total: 1, page: 1, page_size: 20, pages: 1 })
     listWithEtag.mockReset().mockResolvedValue({ notModified: true, etag: 'compact-etag', data: null })
     getById.mockReset().mockResolvedValue(fullAccount)
@@ -205,6 +206,7 @@ describe('admin AccountsView lite account list', () => {
     { temp_unschedulable_until: '2099-01-01T00:00:00Z' }
   ])('shows the error and disables scheduling immediately on count query revocation %j', async (previousState) => {
     vi.useFakeTimers()
+    window.history.replaceState({}, '', '/admin/accounts?status=all')
     listAccounts.mockResolvedValue({ items: [{ ...listRow, ...previousState }], total: 1, page: 1, page_size: 20, pages: 1 })
     const message = 'Token revoked (401)'
     const refresh = vi.spyOn(accountApi, 'refreshOpenAIQuota').mockRejectedValue({
@@ -220,9 +222,7 @@ describe('admin AccountsView lite account list', () => {
 
     expect(refresh).toHaveBeenCalledTimes(1)
     expect(refresh).toHaveBeenCalledWith(42)
-    expect(wrapper.findComponent({ name: 'AccountUsageCell' }).props('account')).toMatchObject({
-      id: 42, status: 'error', schedulable: false, error_message: message
-    })
+    expect(wrapper.text()).toContain(message)
     expect(wrapper.text()).toContain('admin.accounts.needsReauth')
     expect(wrapper.get('.badge-danger').text()).toBe('admin.accounts.status.error')
     expect(wrapper.find('button[title="admin.accounts.schedulableDisabled"]').exists()).toBe(true)
