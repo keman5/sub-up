@@ -18,6 +18,7 @@ import (
 
 type adminUsageRepoCapture struct {
 	service.UsageLogRepository
+	listResult   *pagination.PaginationResult
 	listParams   pagination.PaginationParams
 	listFilters  usagestats.UsageLogFilters
 	statsFilters usagestats.UsageLogFilters
@@ -29,6 +30,9 @@ type adminUsageRepoCapture struct {
 func (s *adminUsageRepoCapture) ListWithFilters(ctx context.Context, params pagination.PaginationParams, filters usagestats.UsageLogFilters) ([]service.UsageLog, *pagination.PaginationResult, error) {
 	s.listParams = params
 	s.listFilters = filters
+	if s.listResult != nil {
+		return s.listLogs, s.listResult, nil
+	}
 	return s.listLogs, &pagination.PaginationResult{
 		Total:    int64(len(s.listLogs)),
 		Page:     params.Page,
@@ -84,6 +88,29 @@ type adminUsageStatsResponse struct {
 	Data struct {
 		TotalAccountCost *float64 `json:"total_account_cost,omitempty"`
 	} `json:"data"`
+}
+
+func TestAdminUsageListDistinguishesIdenticalFastAndExactTotals(t *testing.T) {
+	repo := &adminUsageRepoCapture{listResult: &pagination.PaginationResult{Total: 21, TotalIsLowerBound: true}}
+	router := newAdminUsageRequestTypeTestRouter(repo)
+	for _, exact := range []bool{false, true} {
+		path := "/admin/usage?page=1&page_size=20"
+		if exact {
+			path += "&exact_total=true"
+			repo.listResult.TotalIsLowerBound = false
+		}
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+		require.Equal(t, http.StatusOK, rec.Code)
+		require.Equal(t, exact, repo.listFilters.ExactTotal)
+		require.Contains(t, rec.Body.String(), `"total":21`)
+		require.Contains(t, rec.Body.String(), `"pages":2`)
+		if exact {
+			require.NotContains(t, rec.Body.String(), `"total_is_lower_bound"`)
+		} else {
+			require.Contains(t, rec.Body.String(), `"total_is_lower_bound":true`)
+		}
+	}
 }
 
 func TestAdminUsageListRequestTypePriority(t *testing.T) {

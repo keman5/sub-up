@@ -217,15 +217,19 @@ func (h *UsageHandler) List(c *gin.Context) {
 		return
 	}
 
+	var items any
 	if adminaccess.RestrictedFromContext(c.Request.Context()) != nil {
-		response.Paginated(c, adminUsageLogResponses(c, records), result.Total, page, pageSize)
-		return
+		items = adminUsageLogResponses(c, records)
+	} else {
+		out := make([]dto.AdminUsageLog, 0, len(records))
+		for i := range records {
+			out = append(out, *dto.UsageLogFromServiceAdminWithViewer(&records[i], viewMode))
+		}
+		items = out
 	}
-	out := make([]dto.AdminUsageLog, 0, len(records))
-	for i := range records {
-		out = append(out, *dto.UsageLogFromServiceAdminWithViewer(&records[i], viewMode))
-	}
-	response.Paginated(c, out, result.Total, page, pageSize)
+	data := response.NewPaginatedData(items, result.Total, page, pageSize)
+	data.TotalIsLowerBound = result.TotalIsLowerBound
+	response.Success(c, data)
 }
 
 // Stats handles getting usage statistics with filters

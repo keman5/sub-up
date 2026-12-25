@@ -497,6 +497,7 @@ export interface ApiError {
 export interface PaginatedResponse<T> {
   items: T[]
   total: number
+  total_is_lower_bound?: boolean
   page: number
   page_size: number
   pages: number
@@ -2282,45 +2283,43 @@ export interface UserSubscription {
   group?: Group
 }
 
+export interface UsageWindowProgress {
+  limit_usd: number
+  used_usd: number
+  remaining_usd: number
+  percentage: number
+  window_start: string
+  resets_at: string
+  resets_in_seconds: number
+}
+
+export type SubscriptionWindowProgress =
+  | UsageWindowProgress
+  | {
+      used_usd?: number
+      used?: number
+      limit_usd?: number
+      limit?: number | null
+      remaining_usd?: number
+      percentage: number
+      window_start?: string
+      resets_at?: string
+      resets_in_seconds?: number
+      reset_in_seconds?: number | null
+    }
+
 export interface SubscriptionProgress {
-  subscription_id: number
-  daily: {
-    used_usd?: number
-    used: number
-    limit: number | null
-    percentage: number
-    window_start?: string
-    reset_in_seconds: number | null
-  } | null
-  weekly: {
-    used_usd?: number
-    used: number
-    limit: number | null
-    percentage: number
-    window_start?: string
-    reset_in_seconds: number | null
-  } | null
-  monthly: {
-    used_usd?: number
-    used: number
-    limit: number | null
-    percentage: number
-    window_start?: string
-    reset_in_seconds: number | null
-  } | null
-  total?: {
-    used_usd?: number
-    used?: number
-    limit_usd?: number
-    limit?: number | null
-    percentage: number
-    window_start?: string
-    resets_at?: string
-    resets_in_seconds?: number
-    reset_in_seconds?: number | null
-  } | null
-  expires_at: string | null
-  days_remaining: number | null
+  id?: number
+  subscription_id?: number
+  group_name?: string
+  expires_at?: string | null
+  expires_in_days?: number
+  days_remaining?: number | null
+  // Inactive and reset windows are omitted from the response.
+  daily?: SubscriptionWindowProgress | null
+  weekly?: SubscriptionWindowProgress | null
+  monthly?: SubscriptionWindowProgress | null
+  total?: SubscriptionWindowProgress | null
 }
 
 export interface AssignSubscriptionRequest {
