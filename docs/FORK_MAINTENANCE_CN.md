@@ -2535,12 +2535,11 @@ npx --yes pnpm@9.15.9 --dir frontend run typecheck
 
 - 搜索 `wsForwardModel`、`compositePoolAttemptPolicyApplies`、`TARGETS`、`UPIT_HOST` 与 `DEPLOY_SUDO`；核对回退后的实际选号模型、复合池策略、四站主机和逐站备份与健康门禁，再运行上述测试及完整验证。仅在上游完整覆盖相同行为且四站实测通过后，才能移除对应本地实现。
 
-### 2026-12-21: 自动记录本地改动
+### 2026-12-21: 首 Token 均值统计、套餐接力内容审核与 8K 图片单价补齐
 
-**自动记录：**
+**业务目的：**
 
-- 本条由 pre-commit 护栏根据本次 staged 文件自动生成。
-- 提交后请补充业务目的、验证结果和同步官方后的复查方式；不要长期保留空泛记录。
+- 恢复管理员与用户仪表盘及统计查询对非空 `first_token_ms` 的平均计算，展示倍率不作用于延迟；补齐 Embeddings/Images 套餐接力与目标组内容审核；按本轮上游界面决定采纳用户列表独立备注列与管理员用量分行显示，同时保持普通用户订阅/用量 DTO 隔离；分组共享配置接入 8K 图片单价与 `wire_gen_test.go` 回归（详见 `docs/fork-maintenance/2026-12.md`）。
 
 **涉及文件：**
 
@@ -2574,12 +2573,47 @@ npx --yes pnpm@9.15.9 --dir frontend run typecheck
 **验证：**
 
 ```bash
-TODO: 填写验证命令
+(cd backend && go test -tags unit ./internal/repository ./internal/handler/dto ./internal/service ./internal/handler ./internal/server/routes -count=1)
+npx --yes pnpm@9.15.9 --dir frontend run typecheck
+npx --yes pnpm@9.15.9 --dir frontend exec vitest run src/components/account/__tests__/AccountStatusIndicator.spec.ts src/views/admin/__tests__/GroupSharedConfigSections.videoPricing.spec.ts src/views/admin/__tests__/SubscriptionsView.recentUsers.spec.ts src/views/admin/__tests__/SubscriptionsView.sync.spec.ts src/views/admin/__tests__/SubscriptionsView.totalProgress.spec.ts src/views/admin/__tests__/SubscriptionsView.userUsageLink.spec.ts src/views/admin/__tests__/UsersView.spec.ts
+python3 -m unittest tools/fork-maintenance/fork_maintenance_test.py
+```
+
+详见 `docs/fork-maintenance/2026-12.md` 的 2026-12-21 记录。
+
+**同步官方后的复查：**
+
+- 复核首 Token 均值统计、Embeddings/Images/Responses/Chat/Messages/WebSocket 套餐接力与目标组内容审核、管理员独立备注列/普通用户 DTO 隔离、8K 图片单价与 `wire_gen_test.go`；仅在上游完整等价覆盖后移除对应本地回归。
+
+### 2026-12-25: 上游合并与 Messages 重试循环 Codex 代理作用域修复
+
+**业务目的：**
+
+- `subapi` 从 `origin/subapi` (`7aefa2a19`) 合并 `upstream/main` (`5669c0e67`，203 commits / 320 paths)，逐块合并 18 个冲突文件并保留已记录的非 fork 业务行为。
+- 上游在 `openai_gateway_messages.go` 引入 Grok / Responses 400 字段裁剪重试循环后，自动合并把 `proxyURL := s.openAICodexHTTPProxyURL(account, upstreamReq)` 留在循环外导致 `upstreamReq` 未定义；将其移入循环内 `buildMessagesUpstreamReq` 之后，确保每次重试按实际请求上下文选择 Codex HTTP 代理（与 `openai_gateway_chat_completions.go` 保持一致）。
+- `AccountUsageCell.vue` 在 batch 模式下对 `manualRefreshToken` 变更保持由 `AccountsView.refreshCurrentPageUsageCells` 统一逐条执行主动查询与 OpenAI 配额刷新，不重复发起 `requestParentBatchUsage({ force: true })`，避免把首屏普通批量查询提升为 `force=true`；同步对齐 `AccountUsageCell.spec.ts` 断言。
+- 上游新增的 `openai_gateway_first_output_switch_limit_test.go` 按上游默认 502 断言首字超时耗尽响应；非 fork `mapUpstreamError` 保留 `504 / upstream_timeout` 映射，同步对齐两处超时耗尽断言。
+
+**涉及文件：**
+
+- `backend/internal/service/openai_gateway_messages.go`
+- `backend/internal/handler/openai_gateway_first_output_switch_limit_test.go`
+- `frontend/src/components/account/AccountUsageCell.vue`
+- `frontend/src/components/account/__tests__/AccountUsageCell.spec.ts`
+- `docs/FORK_MAINTENANCE_CN.md`
+- `docs/fork-maintenance/2026-12.md`
+
+**验证：**
+
+```bash
+(cd backend && go test ./internal/handler/admin ./internal/handler ./internal/service -run 'TestAdminUsageList|TestAccountUsageService|TestFetchOAuthUsageRaw|TestWindowStatsForView|TestOpenAIQuotaAutoReset|TestOpenAIAutoResetCredit|TestSubscription|TestHandleCCFailoverExhausted|TestChatCompletions' -count=1)
+npx --yes pnpm@9.15.9 --dir frontend run typecheck
+tools/fork-maintenance/fork-maintenance.sh verify-after-upstream
 ```
 
 **同步官方后的复查：**
 
-- TODO: 说明搜索什么、跑什么测试、什么情况下可以删除本地补丁。
+- 搜索 `openAICodexHTTPProxyURL`，确认 Chat Completions、Messages、Images 所有请求构建/重试循环均在构建 `upstreamReq` 后按请求选择代理。
 
 ## 同步官方版本后的复查流程
 

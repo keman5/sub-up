@@ -435,10 +435,6 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 	}
 
 	// 7. Send request
-	// Codex OAuth accounts can require a proxy selected from the request context,
-	// rather than only the static account proxy. Keep that local routing behavior
-	// for every attempt of the upstream Grok retry flow below.
-	proxyURL := s.openAICodexHTTPProxyURL(account, upstreamReq)
 	// Codex transform 等可能在初始映射后再归一模型；发送前记录最终 slug
 	// （端点已在步骤 6 前按实际分流记录），失败路径的错误日志保留真实模型。
 	SetOpsUpstreamModel(c, upstreamModel)
@@ -454,6 +450,10 @@ func (s *OpenAIGatewayService) ForwardAsAnthropic(
 		if buildErr != nil {
 			return nil, buildErr
 		}
+		// Codex OAuth accounts can require a proxy selected from the request context,
+		// rather than only the static account proxy. Keep that local routing behavior
+		// for every attempt of the upstream Grok retry flow below.
+		proxyURL := s.openAICodexHTTPProxyURL(account, upstreamReq)
 		resp, err = s.doOpenAIUpstream(upstreamReq, proxyURL, account)
 		if err != nil {
 			if resp != nil && resp.Body != nil {

@@ -273,7 +273,7 @@ describe('AccountUsageCell', () => {
     wrapper.unmount()
   })
 
-  it('keeps force=true for explicit OpenAI OAuth manual refresh in batch mode', async () => {
+  it('leaves explicit OpenAI OAuth manual refresh to AccountsView in batch mode without duplicating batch calls', async () => {
     const account = makeAccount({ id: 98302, platform: 'openai', type: 'oauth', extra: {} })
     const requestBatchedUsage = vi.fn()
     const wrapper = mount(AccountUsageCell, {
@@ -282,8 +282,7 @@ describe('AccountUsageCell', () => {
     await flushPromises()
     requestBatchedUsage.mockClear()
     await wrapper.setProps({ manualRefreshToken: 1 })
-    expect(requestBatchedUsage).toHaveBeenCalledTimes(1)
-    expect(requestBatchedUsage).toHaveBeenCalledWith(expect.objectContaining({ id: account.id }), { force: true })
+    expect(requestBatchedUsage).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 

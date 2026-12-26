@@ -2093,7 +2093,8 @@ watch(
     if (!shouldFetchUsage.value) return
 
     // Explicit list refreshes are executed by AccountsView as one active
-    // request per account. A batch request is not equivalent for Anthropic.
+    // request per account. A batch request is not equivalent for Anthropic
+    // and would duplicate or force-promote OpenAI OAuth list refreshes.
     if (isBatchManaged.value) return
     _usageCache.delete(props.account.id)
     loadActiveUsage({
